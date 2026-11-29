@@ -51,11 +51,37 @@ The XLSX file is a genuine synthetic workbook and its relevant cell addresses ar
 | Audit persistence | `app/storage.py` | Append-only document-scoped SQLite events and read APIs |
 | Upload safety | `app/file_handling.py` | Bounded structural validation, random staging paths, and cleanup |
 | Public failures | `app/errors.py` | Allowlisted error codes, stages, safe messages, and request IDs |
-| Observability | `app/observability.py` | Redacted per-stage JSON telemetry with no free-form document metadata |
+| Observability | `app/observability.py` | Redacted per-stage JSON telemetry and strict append-only agent JSONL traces |
 | Evaluation | `app/evals/` | Gold loading, current-code execution, metrics, gates, artifacts, and UI adapter |
+| Agent orchestration | `app/agent/` | Offline ordered planning, bounded sequential canonical-tool execution, partial evidence and human exception queue |
 | Orchestration/UI | `streamlit_app.py` | Session state, workflow invocation, exception decisions, and generated eval display |
 
 There is one implementation for each concern. Compatibility names such as `ReconciliationResult` and `reconcile_records` are aliases to the canonical implementation, not competing models or engines.
+
+The agent planning foundation uses `AgentRunConfig`, `AgentPlan` and
+`AgentRunState` in `app/models.py`. The default `DeterministicPlanner` proposes
+validation → extraction → normalization → reconciliation → independent review →
+exception queue without calling tools or providers. Plans contain only actions;
+they cannot contain financial values, tool arguments or human decisions. The
+configuration declares finite resource allowances, with zero provider calls and
+tokens by default. `run_document(path, fund_record)` now executes the six actions
+with the canonical offline tools. It charges attempted steps before dispatch and
+checks a cooperative deadline before/after each tool. All dispatches have zero
+provider/token cost; ambient keys and larger allowances never enable providers.
+The result retains canonical evidence and reports, including on partial failure.
+The queue combines deterministic exceptions and reviewer-only escalations;
+`completed` means controls finished, never human approval. No audit event is
+written. Each run persists a strict agent trace separately from human audit
+history; trace persistence failure stops execution with retained evidence and
+prevents a completion result. Shared provider accounting, retries, CLI and UI
+agent integration remain future work.
+
+The runner validates a bounded input snapshot, then passes those same bytes to
+canonical extraction with original locators. Snapshot PDF extraction cannot load
+an unvalidated sidecar. Normalization explicitly checks existing typed values via
+canonical functions without rewriting evidence, currency context or abstentions;
+reconciliation remains responsible for authoritative comparisons and REVIEW
+outcomes. An explicit FundRecord is required and never inferred from the notice.
 
 ## Trust boundaries
 

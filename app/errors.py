@@ -47,6 +47,7 @@ class WorkflowErrorCode(str, Enum):
     AI_TIMEOUT = "ai_timeout"
     DUPLICATE_RECORD = "duplicate_record"
     AUDIT_WRITE_FAILED = "audit_write_failed"
+    TRACE_WRITE_FAILED = "trace_write_failed"
     INTERNAL_ERROR = "internal_error"
 
 
@@ -123,7 +124,21 @@ _ERROR_SPECS: Mapping[WorkflowErrorCode, _ErrorSpec] = {
         "The workflow could not be completed. Try again and use the reference ID if the problem continues.",
         True,
     ),
+    WorkflowErrorCode.TRACE_WRITE_FAILED: _ErrorSpec(
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        "The agent trace could not be saved. The run stopped; inspect its retained evidence before starting again.",
+        False,
+    ),
 }
+
+
+class AgentTraceError(Exception):
+    """Safe persistence failure; never copies a path or operating-system body."""
+
+    code = WorkflowErrorCode.TRACE_WRITE_FAILED
+
+    def __init__(self) -> None:
+        super().__init__(_ERROR_SPECS[self.code].message)
 
 
 def validate_request_id(value: str) -> str:

@@ -148,3 +148,93 @@ def test_independent_review_stage_uses_the_same_closed_log_contract(caplog):
         "success",
         "outcome",
     }
+
+
+def _agent_event(**updates):
+    from app.models import AgentPlan, AgentRunConfig
+    from app.observability import AgentEvent
+    payload = dict(
+        request_id=uuid4(), sequence=1, event="plan_selected", plan=AgentPlan(),
+        elapsed_ms=0.0, steps_attempted=0, provider_calls=0, tokens_used=0,
+        limits=AgentRunConfig(),
+    )
+    payload.update(updates)
+    return AgentEvent(**payload)
+
+
+@pytest.mark.parametrize("updates", [
+    {"metadata": {"evidence": "EVIDENCE_SENTINEL"}},
+    {"filename": "EVIDENCE_SENTINEL.txt"}, {"message": "ERROR_BODY_SENTINEL"},
+    {"request_id": "EVIDENCE_SENTINEL"}, {"event": "EVIDENCE_SENTINEL"},
+    {"action": "approve"}, {"reason_code": "ERROR_BODY_SENTINEL"},
+    {"error_code": "ERROR_BODY_SENTINEL"}, {"sequence": True},
+    {"sequence": 0}, {"attempt": "1"}, {"elapsed_ms": float("nan")},
+    {"elapsed_ms": float("inf")}, {"elapsed_ms": -1.0},
+    {"steps_attempted": -1}, {"provider_calls": 1}, {"tokens_used": 1},
+    {"limits": {"metadata": "EVIDENCE_SENTINEL"}},
+    {"plan": {"actions": ["approve"]}},
+    {"event": "dispatch", "plan": None},
+    {"event": "success", "plan": None, "action": "extract", "attempt": 0},
+    {"event": "terminal_stop", "plan": None},
+    {"event": "failure", "plan": None, "reason_code": "completed"},
+    {"event": "terminal_stop", "plan": None, "reason_code": "completed", "error_code": "internal_error"},
+])
+def test_agent_schema_rejects_unstructured_or_incoherent_events(updates):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        _agent_event(**updates)
+
+
+def test_agent_sink_appends_exact_validated_lines(tmp_path):
+    from app.observability import AgentEvent, JsonlAgentTraceSink
+    path = tmp_path / "nested" / "agent.jsonl"
+    sink = JsonlAgentTraceSink(path)
+    first = _agent_event()
+    sink.append(first)
+    before = path.read_bytes()
+    second = _agent_event()
+    sink.append(second)
+    assert path.read_bytes() == before + (second.model_dump_json() + "\n").encode()
+    assert [AgentEvent.model_validate_json(line) for line in path.read_text().splitlines()] == [first, second]
+    assert set(json.loads(before)) == {
+        "request_id", "sequence", "event", "action", "attempt", "plan",
+        "reason_code", "error_code", "elapsed_ms", "steps_attempted",
+        "provider_calls", "tokens_used", "limits",
+    }
+
+
+def test_agent_sink_revalidates_forged_nested_models_before_writing(tmp_path):
+    from app.models import AgentPlan
+    from app.observability import JsonlAgentTraceSink
+    from pydantic import ValidationError
+    path = tmp_path / "agent.jsonl"
+    bad = _agent_event().model_copy(update={"plan": AgentPlan.model_construct(actions=("EVIDENCE_SENTINEL",))})
+    with pytest.raises(ValidationError):
+        JsonlAgentTraceSink(path).append(bad)
+    assert not path.exists()
+
+
+def test_agent_sink_preserves_torn_tail_and_sanitizes_io_errors(tmp_path):
+    from app.errors import AgentTraceError, WorkflowErrorCode
+    from app.observability import JsonlAgentTraceSink
+    path = tmp_path / "ERROR_BODY_SENTINEL.jsonl"
+    original = b'{"interrupted":'
+    path.write_bytes(original)
+    for destination in (path, tmp_path):
+        with pytest.raises(AgentTraceError) as caught:
+            JsonlAgentTraceSink(destination).append(_agent_event())
+        assert caught.value.code is WorkflowErrorCode.TRACE_WRITE_FAILED
+        assert "ERROR_BODY_SENTINEL" not in str(caught.value)
+        assert str(tmp_path) not in str(caught.value)
+    assert path.read_bytes() == original
+
+
+def test_agent_sink_fsync_failure_is_not_success(tmp_path, monkeypatch):
+    from app.errors import AgentTraceError
+    from app.observability import JsonlAgentTraceSink
+    def fail(fd):
+        raise OSError("ERROR_BODY_SENTINEL")
+    monkeypatch.setattr("app.observability.os.fsync", fail)
+    with pytest.raises(AgentTraceError) as caught:
+        JsonlAgentTraceSink(tmp_path / "trace.jsonl").append(_agent_event())
+    assert "ERROR_BODY_SENTINEL" not in str(caught.value)

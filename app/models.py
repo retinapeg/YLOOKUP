@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Dict, List, Optional, Union
-from uuid import UUID
+from typing import Dict, List, Optional, Tuple, Union
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -54,6 +54,116 @@ class DomainModel(BaseModel):
         str_strip_whitespace=True,
         validate_assignment=True,
     )
+
+
+class AgentAction(str, Enum):
+    """Orchestration permissions; deliberately no human-decision action."""
+
+    VALIDATE = "validate"
+    EXTRACT = "extract"
+    NORMALIZE = "normalize"
+    RECONCILE = "reconcile"
+    INDEPENDENT_REVIEW = "independent_review"
+    EXCEPTION_QUEUE = "exception_queue"
+
+
+AGENT_ACTION_ORDER: Tuple[AgentAction, ...] = (
+    AgentAction.VALIDATE,
+    AgentAction.EXTRACT,
+    AgentAction.NORMALIZE,
+    AgentAction.RECONCILE,
+    AgentAction.INDEPENDENT_REVIEW,
+    AgentAction.EXCEPTION_QUEUE,
+)
+
+
+class AgentTerminalReason(str, Enum):
+    """A workflow stop describes execution, never approval of a payment."""
+
+    COMPLETED = "completed"
+    HUMAN_REVIEW_REQUIRED = "human_review_required"
+    INVALID_INPUT = "invalid_input"
+    INVALID_PLAN = "invalid_plan"
+    TOOL_FAILURE = "tool_failure"
+    TRACE_FAILURE = "trace_failure"
+    STEP_LIMIT = "step_limit"
+    PROVIDER_CALL_LIMIT = "provider_call_limit"
+    TOKEN_LIMIT = "token_limit"
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+
+
+class AgentRunConfig(DomainModel):
+    """Finite allowances; zero provider/token allowances mean offline only.
+
+    A short step budget is valid: the executor must stop before exceeding
+    it, not silently increase it to fit the plan. These are declarations, not
+    an execution or hard-cancellation implementation.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    max_steps: int = Field(default=12, strict=True, ge=1)
+    max_provider_calls: int = Field(default=0, strict=True, ge=0)
+    max_tokens: int = Field(default=0, strict=True, ge=0)
+    max_elapsed_seconds: float = Field(
+        default=60.0, strict=True, gt=0, allow_inf_nan=False
+    )
+
+
+class AgentPlan(DomainModel):
+    """A complete legal workflow, with no tool arguments or financial values."""
+
+    model_config = ConfigDict(frozen=True)
+
+    actions: Tuple[AgentAction, ...] = AGENT_ACTION_ORDER
+
+    @field_validator("actions")
+    @classmethod
+    def require_workflow_order(
+        cls, actions: Tuple[AgentAction, ...]
+    ) -> Tuple[AgentAction, ...]:
+        if actions != AGENT_ACTION_ORDER:
+            raise ValueError("plan must contain every workflow action in canonical order")
+        return actions
+
+
+class AgentRunState(DomainModel):
+    """Immutable control state, separate from canonical evidence and reports.
+
+    Completed actions are executor-reported successes, not proof of tool
+    execution. The planner cannot mark them complete or choose a terminal
+    outcome. Runtime evidence will retain its existing canonical types.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: UUID = Field(default_factory=uuid4)
+    config: AgentRunConfig = Field(default_factory=AgentRunConfig)
+    plan: AgentPlan = Field(default_factory=AgentPlan)
+    completed_actions: Tuple[AgentAction, ...] = ()
+    terminal_reason: Optional[AgentTerminalReason] = None
+
+    @model_validator(mode="after")
+    def require_coherent_progress(self) -> "AgentRunState":
+        count = len(self.completed_actions)
+        if self.completed_actions != self.plan.actions[:count]:
+            raise ValueError("completed actions must be a prefix of the legal plan")
+        if self.terminal_reason in (
+            AgentTerminalReason.COMPLETED,
+            AgentTerminalReason.HUMAN_REVIEW_REQUIRED,
+        ) and self.completed_actions != self.plan.actions:
+            raise ValueError("successful queue stops require every action to complete")
+        return self
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.terminal_reason is not None
+
+    @property
+    def next_action(self) -> Optional[AgentAction]:
+        if self.is_terminal or len(self.completed_actions) == len(self.plan.actions):
+            return None
+        return self.plan.actions[len(self.completed_actions)]
 
 
 class FundRecord(DomainModel):

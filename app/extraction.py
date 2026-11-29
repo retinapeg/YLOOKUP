@@ -9,6 +9,7 @@ valid structured response are unavailable.
 from __future__ import annotations
 
 import json
+import io
 import math
 import os
 import re
@@ -237,12 +238,14 @@ def _merge_warnings(*groups: Sequence[str]) -> List[str]:
 
 def _read_pages(
     path: Path,
+    *,
+    content: Optional[bytes] = None,
 ) -> tuple[List[TextPage], List[str], str, ExtractionMethod]:
     warnings: List[str] = []
     suffix = path.suffix.casefold()
 
     if suffix == ".txt":
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8") if content is None else content.decode("utf-8")
         chunks = text.split("\f")
         return (
             [TextPage(number=index + 1, text=chunk) for index, chunk in enumerate(chunks)],
@@ -257,7 +260,7 @@ def _read_pages(
     try:
         from pypdf import PdfReader
 
-        reader = PdfReader(str(path))
+        reader = PdfReader(str(path) if content is None else io.BytesIO(content))
         pages = [
             TextPage(number=index + 1, text=pdf_page.extract_text() or "")
             for index, pdf_page in enumerate(reader.pages)
@@ -269,7 +272,7 @@ def _read_pages(
         warnings.append(f"PDF parsing was unavailable: {type(exc).__name__}")
 
     sidecar = path.with_suffix(".txt")
-    if sidecar.exists():
+    if content is None and sidecar.exists():
         sidecar_pages, sidecar_warnings, _, _ = _read_pages(sidecar)
         warnings.extend(sidecar_warnings)
         warnings.append(f"Used bundled text fallback: {sidecar.name}")
@@ -511,12 +514,13 @@ class DeterministicExtractor:
     """Offline extractor for labelled operational documents."""
 
     def extract(
-        self, path: Union[str, Path], *, case_id: Optional[str] = None
+        self, path: Union[str, Path], *, case_id: Optional[str] = None,
+        content: Optional[bytes] = None,
     ) -> ExtractedDocument:
         document_path = Path(path)
-        if not document_path.is_file():
+        if content is None and not document_path.is_file():
             raise FileNotFoundError(document_path)
-        pages, warnings, evidence_source, method = _read_pages(document_path)
+        pages, warnings, evidence_source, method = _read_pages(document_path, content=content)
         return _extract_pages(
             pages,
             source=evidence_source,
@@ -764,8 +768,18 @@ def extract_document(
     *,
     extractor: Optional[Extractor] = None,
     case_id: Optional[str] = None,
+    content: Optional[bytes] = None,
 ) -> ExtractedDocument:
-    """Public extraction entry point; deterministic and offline by default."""
+    """Extract offline by default; optional bytes pin a validated input snapshot.
+
+    Byte snapshots use the deterministic parser and never load an unvalidated
+    sidecar. The path supplies original source locators, not replacement bytes.
+    """
+
+    if content is not None:
+        if extractor is not None:
+            raise ValueError("byte snapshots require the deterministic extractor")
+        return DeterministicExtractor().extract(path, case_id=case_id, content=content)
 
     selected = extractor or DeterministicExtractor()
     return selected.extract(path, case_id=case_id)

@@ -89,11 +89,88 @@ Consumers must turn normalization errors into `REVIEW` or an explicit extraction
 
 ## Workflow interfaces
 
+### Agent planning and sequential execution
+
+```python
+from app.agent import DeterministicPlanner, Planner, plan_run, record_completed_action, stop_run
+from app.models import AgentAction, AgentPlan, AgentRunConfig, AgentRunState, AgentTerminalReason
+
+state = plan_run()  # Offline proposal only; no document is executed.
+```
+
+`Planner.plan(config) -> AgentPlan` can propose only the complete ordered tuple:
+`validate`, `extract`, `normalize`, `reconcile`, `independent_review`,
+`exception_queue`. Unknown, missing, duplicate or reordered actions and extra
+fields are rejected. `plan_run` revalidates the supplied config and planner's
+typed proposal before creating a fresh UUID run. Ambient provider keys do not
+affect the default deterministic planner. It receives no documents or reports.
+
+`AgentRunConfig` is immutable. Defaults are 12 steps, zero provider calls, zero
+tokens and 60 seconds. Step counts must be positive integers, provider/token
+allowances nonnegative integers, and elapsed allowance positive and finite;
+boolean/string coercions are rejected. A budget shorter than the plan remains
+valid and is never silently raised. The executor enforces attempted-step bounds
+and cooperative deadline checks; it cannot forcibly cancel a running parser.
+
+`AgentRunState` holds a UUID, config, plan, a tuple of completed actions and an
+optional terminal reason. All nested planning contracts are frozen. Progress
+must be a prefix of the plan. `record_completed_action` and `stop_run` return
+validated new snapshots, leaving the input intact; neither dispatches a tool.
+They are executor bookkeeping, not planner permissions or execution
+evidence. Terminal states reject further transitions. `completed` and
+`human_review_required` require all six actions to be recorded; neither is a
+human approval. Failure and resource-limit reasons may stop a partial run.
+Only the executor, after consulting canonical outcomes, can select the
+appropriate stop. Pydantic's explicit validation-bypass APIs are not supported
+transition mechanisms.
+
+The state is deliberately control metadata only. Extraction and reconciliation
+types stay in `app/models.py`; review types stay in `app/review.py`. The execution
+result reuses them, including provenance and abstention, instead of copying
+financial values into a planner schema.
+
+```python
+from app.agent import AgentRunResult, run_document
+result = run_document(path, fund_record, config=AgentRunConfig(max_steps=6))
+```
+
+`run_document` requires an explicit typed `FundRecord` and runs one sequential
+offline pass. Invalid configuration raises a validation error; rejected plans,
+input failures, failed dispatches and budget stops return a terminal result.
+`AgentRunResult` is a frozen orchestration envelope holding `state`,
+`steps_attempted`, `provider_calls`, `tokens_used`, optional canonical `document`,
+`report` and `review_report`, `normalization_issues` (field names),
+`exception_queue` (canonical reconciliation rows) and a safe optional `error_code`.
+Its nested canonical evidence objects retain their existing mutability contract.
+Every attempted action consumes a step, including a failing action; only successful
+actions enter completed_actions. Completed evidence survives failure. An empty
+queue on a partial run is not a clean result: always inspect the terminal reason.
+
+Validation bounds the byte read and checks TXT/PDF structure with
+`validate_upload`; extraction consumes that same snapshot with original source
+locators. The normalization action invokes existing monetary/currency functions
+without changing source values. Unsupported values and abstentions continue to
+canonical reconciliation, which alone selects deterministic control outcomes.
+The queue is the ordered union of `report.exceptions` and fields in
+`review_report.escalations`. A reviewer-only queued row retains its original
+PASS status and separate finding. Either source of escalation requires the
+`human_review_required` stop. `completed` is never a human decision, and no
+AuditEvent is constructed or appended.
+
+Only offline extraction/review tools are exposed, so provider/token costs are
+zero even with ambient keys or nonzero allowances. No adapter injection can
+bypass accounting. Retries, shared provider budget reservations, CLI and Streamlit integration
+remain later work. Persistent traces follow the contract below.
+
 ### Extraction
 
 ```python
-extract_document(path, *, extractor=None, case_id=None) -> ExtractedDocument
+extract_document(path, *, extractor=None, case_id=None, content=None) -> ExtractedDocument
 ```
+
+Optional `content` bytes pin an input snapshot for deterministic extraction, retaining
+the original path basename as the source locator and disabling sidecar reads. This
+option rejects an injected extractor; existing path-based calls remain unchanged.
 
 The default extractor is deterministic and offline. The optional OpenAI-compatible extractor uses the same result contract. Model fields are accepted only when their page, evidence occurrence, confidence, field name, and typed value validate. Provider absence or invalid output returns a disclosed deterministic fallback when one is available.
 
@@ -157,3 +234,39 @@ A user-triggered document workflow has one request ID across validation, extract
 5. Treat schema/status changes as migrations: update consumers, fixtures, evaluation labels, documentation, and tests together.
 6. Keep fixture mode offline and deterministic. A missing key is a supported operating mode, not an exceptional crash path.
 7. Report limitations and denominators. Do not turn synthetic regression results into production or model-accuracy claims.
+
+
+### Agent trace persistence
+
+`run_document(..., trace_path=...)` writes separate strict `AgentEvent` records
+through `JsonlAgentTraceSink` in `app/observability.py`. The default is
+`data/agent_traces.jsonl` resolved from the source tree, independent of cwd and
+ignored by git. Planning-only `plan_run` remains side-effect-free.
+
+The closed schema carries the run UUID as `request_id`, per-run `sequence`
+starting at 1, an allowlisted event (`plan_selected`, `dispatch`, `success`,
+`failure`, `terminal_stop`), optional canonical action, per-action `attempt`
+(1 for this no-retry runner; 0 for non-action events), safe optional
+`reason_code`/`error_code`, finite nonnegative `elapsed_ms`, `steps_attempted`,
+`provider_calls`, `tokens_used` and typed `limits`. Only plan selection carries
+the validated canonical `plan`. No arbitrary strings, metadata, evidence, paths,
+financial values, prompts or provider/error bodies are accepted. Rejected plans
+produce failure and terminal events without echoing the rejected proposal.
+
+A normal run writes plan selection, dispatch/outcome pairs, then one terminal
+stop. All planned actions appear in the plan even when a budget stops execution
+early. Counters on dispatch reserve the step about to start; result counters
+count only tools actually attempted. Provider/token counters remain zero in
+this offline implementation. Each JSONL line is revalidated, appended, flushed
+and fsynced. Prior bytes are never replaced; a torn trailing line blocks
+appending without attempting repair. This sink supports sequential local runs;
+it does not claim multi-process atomicity or tamper resistance.
+
+A persistence error prevents subsequent dispatch and returns terminal
+`trace_failure` with `trace_write_failed`, preserving completed evidence and
+completed-action state. This also applies when the terminal write fails after
+all controls ran: the result cannot claim completion. No attempt is made to log
+the trace failure to the same failed sink. A failed flush/fsync may leave bytes
+on disk; the returned failure remains authoritative. Neither trace success nor
+control completion is a human approval. Existing stage-log fields and human
+AuditEvent rows are unchanged.
