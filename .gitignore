@@ -8,3 +8,4 @@ __pycache__/
 data/*.db
 data/*.db-*
 eval_results.json
+.rag_index/

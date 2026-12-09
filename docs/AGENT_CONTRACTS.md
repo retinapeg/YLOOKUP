@@ -107,6 +107,18 @@ ingest_pack(paths) -> list[IngestedDocument]
 
 Ingestion turns PDF, TXT, XLSX and CSV files into `SourceChunk` records (in `app/models.py`) for retrieval. A chunk has exactly one locator: `page` plus page-local half-open `char_start`/`char_end` offsets and an optional `section`, or `sheet` plus an A1 `cell_range` and optional repeated `header_range`. `chunk.text` equals the normalized page text at those offsets. PDF/TXT chunks follow pages and section headings and keep each table block whole; spreadsheet chunks follow sheets and blank-row-separated table blocks, in groups of `SHEET_ROWS_PER_CHUNK` rows, each repeating the block header. Chunk IDs are derived from the document SHA-256 and are stable for identical bytes. Ingestion never interprets financial values and raises `IngestionError` for unsupported or unreadable files; a PDF without text returns no chunks and a warning.
 
+### Hybrid retrieval
+
+```python
+from app.retrieval import HybridIndex, open_pack_index, make_embedder
+index = open_pack_index(paths, make_embedder("fastembed"))  # builds or loads .rag_index/<key>/
+hits = index.search(question, k=5, mode="hybrid")           # list[RetrievedChunk]
+```
+
+One index covers one document pack and lives on disk in-process (`meta.json`, `chunks.jsonl`, `embeddings.npy`); its cache key is the pack's document hashes plus the embedder name, and loading with a different embedder is refused. `search` ranks chunks by BM25 and by dense cosine similarity, keeps the top `candidates` (20) of each, and fuses them with reciprocal rank fusion (k = 60). A `RetrievedChunk` carries the full `SourceChunk` provenance, its fused rank and score, and its BM25 and dense ranks. All scoring goes through `app/retrieval_maths.py` (`cosine_similarity`, `bm25_score`, `reciprocal_rank_fusion`), whose exact contracts are in its docstrings and `tests/test_retrieval_maths.py`.
+
+Embedders implement `embed_documents(texts) -> ndarray` and `embed_query(text) -> ndarray`. `FastEmbedEmbedder` (local `BAAI/bge-small-en-v1.5`, no key) is the default; `OpenAIEmbedder` is optional and reads `OPENAI_API_KEY` from the environment per request, never storing it; `HashingEmbedder` is a deterministic non-semantic test double.
+
 ### Reconciliation
 
 ```python
