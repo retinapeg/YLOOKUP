@@ -247,3 +247,68 @@ class AuditEvent(DomainModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
         return value
+
+
+class ChunkKind(str, Enum):
+    """Structural unit a retrieval chunk was cut from."""
+
+    TEXT = "TEXT"
+    TABLE = "TABLE"
+    SHEET_BLOCK = "SHEET_BLOCK"
+
+
+class SourceChunk(DomainModel):
+    """One retrievable passage with the provenance needed to cite it.
+
+    Page-based sources (PDF/TXT) carry ``page`` and page-local half-open
+    character offsets into the ingested page text. Spreadsheet sources (XLSX/CSV)
+    carry ``sheet`` and an A1 ``cell_range`` covering the chunk's rows; the
+    repeated header row is named separately in ``header_range``.
+    """
+
+    chunk_id: str = Field(min_length=1)
+    document_id: str = Field(min_length=64, max_length=64)
+    source: str = Field(min_length=1)
+    source_type: str = Field(min_length=1)
+    kind: ChunkKind
+    text: str = Field(min_length=1)
+    section: Optional[str] = Field(default=None, min_length=1)
+    page: Optional[int] = Field(default=None, ge=1)
+    char_start: Optional[int] = Field(default=None, ge=0)
+    char_end: Optional[int] = Field(default=None, ge=0)
+    sheet: Optional[str] = Field(default=None, min_length=1)
+    cell_range: Optional[str] = Field(default=None, pattern=r"^[A-Z]+[0-9]+:[A-Z]+[0-9]+$")
+    header_range: Optional[str] = Field(
+        default=None, pattern=r"^[A-Z]+[0-9]+:[A-Z]+[0-9]+$"
+    )
+
+    @model_validator(mode="after")
+    def require_one_locator(self) -> "SourceChunk":
+        page_based = self.page is not None
+        sheet_based = self.sheet is not None
+        if page_based == sheet_based:
+            raise ValueError("a chunk needs exactly one of page or sheet provenance")
+        if page_based:
+            if self.cell_range is not None or self.header_range is not None:
+                raise ValueError("page chunks cannot carry cell ranges")
+            if self.char_start is None or self.char_end is None:
+                raise ValueError("page chunks need character offsets")
+            if self.char_end <= self.char_start:
+                raise ValueError("char_end must be greater than char_start")
+            if self.kind is ChunkKind.SHEET_BLOCK:
+                raise ValueError("page chunks cannot be sheet blocks")
+        else:
+            if self.cell_range is None:
+                raise ValueError("sheet chunks need a cell range")
+            if self.char_start is not None or self.char_end is not None:
+                raise ValueError("sheet chunks cannot carry page character offsets")
+            if self.kind is not ChunkKind.SHEET_BLOCK:
+                raise ValueError("sheet chunks must be sheet blocks")
+        return self
+
+    def citation(self) -> str:
+        """Human-readable locator, e.g. ``report.pdf p.3 §2 Drawdowns``."""
+        if self.page is not None:
+            label = f"{self.source} p.{self.page}"
+            return f"{label} §{self.section}" if self.section else label
+        return f"{self.source} [{self.sheet}!{self.cell_range}]"

@@ -1,0 +1,1146 @@
+{
+  "notice": "FICTIONAL - SYNTHETIC DATA - NOT A REAL FUND OR INVESTOR",
+  "quarter": "Q3 2026",
+  "packs": [
+    {
+      "pack": "pack-01",
+      "fund": "Kestrel Vale Growth Partners III",
+      "investor": "Hollowmere County Pension Fund",
+      "currency": "GBP",
+      "files": {
+        "quarterly_report.pdf": "8e92bf7f3fd8f205a8cb0d9264431d14ed885e84585e473be4ee7c3a9a45fa0f",
+        "capital_account.xlsx": "584c8014d873a05beff7a63fe826ab65a313fb4355eef291427ccfc7415b414b"
+      },
+      "facts": [
+        {
+          "id": "commitment",
+          "kind": "money",
+          "value": "15000000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B4"
+            }
+          ]
+        },
+        {
+          "id": "unfunded_commitment",
+          "kind": "money",
+          "value": "7125000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B6"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_amount",
+          "kind": "money",
+          "value": "1875000.00",
+          "call": 6,
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D8"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_due_date",
+          "kind": "date",
+          "value": "2026-09-28",
+          "call": 6,
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C8"
+            }
+          ]
+        },
+        {
+          "id": "first_call_amount",
+          "kind": "money",
+          "value": "900000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D3"
+            }
+          ]
+        },
+        {
+          "id": "first_distribution_amount",
+          "kind": "money",
+          "value": "450000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C12"
+            }
+          ]
+        },
+        {
+          "id": "management_fee_rate",
+          "kind": "percent",
+          "value": "1.75",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C2"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C3"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C4"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C5"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C6"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C7"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C8"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "current_quarter_fee",
+          "kind": "money",
+          "value": "26465.75",
+          "quarter": "Q3 2026",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E9"
+            }
+          ]
+        },
+        {
+          "id": "earliest_quarter_fee",
+          "kind": "money",
+          "value": "6616.44",
+          "quarter": "Q4 2024",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E2"
+            }
+          ]
+        },
+        {
+          "id": "nav",
+          "kind": "money",
+          "value": "8032500.37",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B8"
+            }
+          ]
+        },
+        {
+          "id": "prior_quarter_nav",
+          "kind": "money",
+          "value": "7309575.34",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "tvpi",
+          "kind": "multiple",
+          "value": "1.10",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "net_irr",
+          "kind": "percent",
+          "value": "17.5",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "largest_holding_fair_value",
+          "kind": "money",
+          "value": "11859838.63",
+          "company": "Rushmere Software Ltd",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 4
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D23"
+            }
+          ]
+        },
+        {
+          "id": "smallest_holding_fair_value",
+          "kind": "money",
+          "value": "789345.06",
+          "company": "Quill Logistics Ltd",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D21"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pack": "pack-02",
+      "fund": "Aldermoor Infrastructure Fund II",
+      "investor": "Brackenfield University Endowment",
+      "currency": "EUR",
+      "files": {
+        "quarterly_report.pdf": "c06b2a274765d07259f0efa067e247bde18385261293e46ea06bf98ea4ec2f0d",
+        "capital_account.xlsx": "d8d190f6c1ea5ca4e3f4d099597483a0730ceb7735d44b94fc07f7e47630a6c9"
+      },
+      "facts": [
+        {
+          "id": "commitment",
+          "kind": "money",
+          "value": "20000000.00",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B4"
+            }
+          ]
+        },
+        {
+          "id": "unfunded_commitment",
+          "kind": "money",
+          "value": "7800000.00",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B6"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_amount",
+          "kind": "money",
+          "value": "700000.00",
+          "call": 8,
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D10"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_due_date",
+          "kind": "date",
+          "value": "2026-09-18",
+          "call": 8,
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C10"
+            }
+          ]
+        },
+        {
+          "id": "first_call_amount",
+          "kind": "money",
+          "value": "2500000.00",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D3"
+            }
+          ]
+        },
+        {
+          "id": "first_distribution_amount",
+          "kind": "money",
+          "value": "300000.00",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C14"
+            }
+          ]
+        },
+        {
+          "id": "management_fee_rate",
+          "kind": "percent",
+          "value": "1.50",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C2"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C3"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C4"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C5"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C6"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C7"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C8"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "current_quarter_fee",
+          "kind": "money",
+          "value": "43479.45",
+          "quarter": "Q3 2026",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E9"
+            }
+          ]
+        },
+        {
+          "id": "earliest_quarter_fee",
+          "kind": "money",
+          "value": "23819.18",
+          "quarter": "Q4 2024",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E2"
+            }
+          ]
+        },
+        {
+          "id": "nav",
+          "kind": "money",
+          "value": "13542000.37",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B8"
+            }
+          ]
+        },
+        {
+          "id": "prior_quarter_nav",
+          "kind": "money",
+          "value": "12323220.34",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "tvpi",
+          "kind": "multiple",
+          "value": "1.15",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "net_irr",
+          "kind": "percent",
+          "value": "14.5",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "largest_holding_fair_value",
+          "kind": "money",
+          "value": "13035053.54",
+          "company": "Osier Networks Ltd",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 4
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D23"
+            }
+          ]
+        },
+        {
+          "id": "smallest_holding_fair_value",
+          "kind": "money",
+          "value": "349748.86",
+          "company": "Thistle Logistics Ltd",
+          "currency": "EUR",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D13"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pack": "pack-03",
+      "fund": "Saltmarsh Credit Opportunities IV",
+      "investor": "Tidewell Mutual Insurance Pool",
+      "currency": "USD",
+      "files": {
+        "quarterly_report.pdf": "1b8f8d9f61529a841ee1e6ab1e76b9ad66e82be227c4d0ada488144293d777be",
+        "capital_account.xlsx": "eba0f58a82953e0d1ba97c0e88208c1adb8bb998b7f0403b7577cd0432916215"
+      },
+      "facts": [
+        {
+          "id": "commitment",
+          "kind": "money",
+          "value": "8000000.00",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B4"
+            }
+          ]
+        },
+        {
+          "id": "unfunded_commitment",
+          "kind": "money",
+          "value": "2880000.00",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B6"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_amount",
+          "kind": "money",
+          "value": "600000.00",
+          "call": 7,
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D9"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_due_date",
+          "kind": "date",
+          "value": "2026-09-28",
+          "call": 7,
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "first_call_amount",
+          "kind": "money",
+          "value": "880000.00",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D3"
+            }
+          ]
+        },
+        {
+          "id": "first_distribution_amount",
+          "kind": "money",
+          "value": "240000.00",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C13"
+            }
+          ]
+        },
+        {
+          "id": "management_fee_rate",
+          "kind": "percent",
+          "value": "1.25",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C2"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C3"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C4"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C5"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C6"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C7"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C8"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "current_quarter_fee",
+          "kind": "money",
+          "value": "14241.10",
+          "quarter": "Q3 2026",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E9"
+            }
+          ]
+        },
+        {
+          "id": "earliest_quarter_fee",
+          "kind": "money",
+          "value": "6301.37",
+          "quarter": "Q4 2024",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E2"
+            }
+          ]
+        },
+        {
+          "id": "nav",
+          "kind": "money",
+          "value": "5324800.37",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B8"
+            }
+          ]
+        },
+        {
+          "id": "prior_quarter_nav",
+          "kind": "money",
+          "value": "5111808.36",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "tvpi",
+          "kind": "multiple",
+          "value": "1.13",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "net_irr",
+          "kind": "percent",
+          "value": "8.7",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "largest_holding_fair_value",
+          "kind": "money",
+          "value": "13267248.03",
+          "company": "Amber Analytics Ltd",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 4
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D23"
+            }
+          ]
+        },
+        {
+          "id": "smallest_holding_fair_value",
+          "kind": "money",
+          "value": "332438.08",
+          "company": "Yarrow Robotics Ltd",
+          "currency": "USD",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D27"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pack": "pack-04",
+      "fund": "Pennant Ridge Secondaries I",
+      "investor": "Larchmont Charitable Foundation",
+      "currency": "GBP",
+      "files": {
+        "quarterly_report.pdf": "8035c9f66a1817ee1c497d03c6d5995fce5fbf8976fdafa1fe35bc0672e32b4c",
+        "capital_account.xlsx": "fa1b02de8ed634275b835b5c68fd2e75345e23b0f4bbde32ccfd9147f274e445"
+      },
+      "facts": [
+        {
+          "id": "commitment",
+          "kind": "money",
+          "value": "12000000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B4"
+            }
+          ]
+        },
+        {
+          "id": "unfunded_commitment",
+          "kind": "money",
+          "value": "5880000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 1
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B6"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_amount",
+          "kind": "money",
+          "value": "420000.00",
+          "call": 7,
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D9"
+            }
+          ]
+        },
+        {
+          "id": "latest_call_due_date",
+          "kind": "date",
+          "value": "2026-09-28",
+          "call": 7,
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "first_call_amount",
+          "kind": "money",
+          "value": "480000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "D3"
+            }
+          ]
+        },
+        {
+          "id": "first_distribution_amount",
+          "kind": "money",
+          "value": "120000.00",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 2
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Drawdowns",
+              "cell": "C13"
+            }
+          ]
+        },
+        {
+          "id": "management_fee_rate",
+          "kind": "percent",
+          "value": "2.00",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C2"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C3"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C4"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C5"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C6"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C7"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C8"
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "C9"
+            }
+          ]
+        },
+        {
+          "id": "current_quarter_fee",
+          "kind": "money",
+          "value": "28734.25",
+          "quarter": "Q3 2026",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 3
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E9"
+            }
+          ]
+        },
+        {
+          "id": "earliest_quarter_fee",
+          "kind": "money",
+          "value": "12703.56",
+          "quarter": "Q4 2024",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Fees",
+              "cell": "E2"
+            }
+          ]
+        },
+        {
+          "id": "nav",
+          "kind": "money",
+          "value": "6854400.37",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Summary",
+              "cell": "B8"
+            }
+          ]
+        },
+        {
+          "id": "prior_quarter_nav",
+          "kind": "money",
+          "value": "6374592.34",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "tvpi",
+          "kind": "multiple",
+          "value": "1.17",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "net_irr",
+          "kind": "percent",
+          "value": "16.4",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 5
+            }
+          ]
+        },
+        {
+          "id": "largest_holding_fair_value",
+          "kind": "money",
+          "value": "10836005.29",
+          "company": "Bramble Energy Ltd",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "quarterly_report.pdf",
+              "page": 4
+            },
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D30"
+            }
+          ]
+        },
+        {
+          "id": "smallest_holding_fair_value",
+          "kind": "money",
+          "value": "754872.71",
+          "company": "Heron Health Ltd",
+          "currency": "GBP",
+          "locations": [
+            {
+              "file": "capital_account.xlsx",
+              "sheet": "Holdings",
+              "cell": "D28"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
