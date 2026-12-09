@@ -29,6 +29,7 @@ def test_cosine_worked_example():
         ([1, 1], [2, 2], 1.0),  # same direction, different length
         ([1, 1], [-1, -1], -1.0),  # opposite
         ([0, 0], [1, 2], 0.0),  # zero norm -> 0 by contract
+        ([1, 2], [0, 0], 0.0),  # ... whichever side is zero
         ([0, 0], [0, 0], 0.0),
     ],
 )
@@ -66,6 +67,16 @@ def test_bm25_worked_example():
     score = bm25_score(["fee", "rate"], ["fee", "fee", "rate", "x"], DF, 3, 3.0)
     assert score == pytest.approx(expected)
     assert score == pytest.approx(1.4593513, abs=1e-6)
+
+
+def test_bm25_uses_k1():
+    # k1 = 2: length norm = 2 · (0.25 + 1) = 2.5
+    # fee  = 0.4700036 · 2 · 3 / (2 + 2.5) = 0.6266715
+    # rate = 0.9808293 · 1 · 3 / (1 + 2.5) = 0.8407108
+    expected = math.log(1.6) * 6 / 4.5 + math.log(8 / 3) * 3 / 3.5
+    score = bm25_score(["fee", "rate"], ["fee", "fee", "rate", "x"], DF, 3, 3.0, k1=2.0)
+    assert score == pytest.approx(expected)
+    assert score == pytest.approx(1.4673823, abs=1e-6)
 
 
 def test_bm25_repeated_query_terms_count_once():

@@ -313,13 +313,20 @@ class HybridIndex:
         ]
 
 
+def _code_fingerprint() -> str:
+    """Hash of the code that shapes chunks and index text, so edits invalidate caches."""
+    digest = hashlib.sha256()
+    for module in ("ingestion.py", "retrieval.py"):
+        digest.update((Path(__file__).parent / module).read_bytes())
+    return digest.hexdigest()
+
+
 def index_directory(documents: Sequence[IngestedDocument], embedder: Embedder,
                     root: Union[str, Path] = DEFAULT_INDEX_ROOT) -> Path:
-    """Cache location keyed by the pack's document hashes and the embedder."""
-    key = hashlib.sha256(
-        "\n".join(sorted(d.document_id for d in documents) + [embedder.name, str(INDEX_VERSION)]).encode()
-    ).hexdigest()[:16]
-    return Path(root) / key
+    """Cache location keyed by file names, content hashes, embedder and code version."""
+    parts = sorted(f"{d.source}\t{d.document_id}" for d in documents)
+    parts += [embedder.name, str(INDEX_VERSION), _code_fingerprint()]
+    return Path(root) / hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
 def open_pack_index(paths: Sequence[Union[str, Path]], embedder: Embedder,

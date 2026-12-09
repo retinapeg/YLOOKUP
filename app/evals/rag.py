@@ -142,6 +142,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     modes = [mode.strip() for mode in args.modes.split(",") if mode.strip()]
     if any(mode not in RETRIEVAL_MODES for mode in modes):
         parser.error(f"modes must be drawn from {RETRIEVAL_MODES}")
+    if args.min_recall_at_5 is not None and "hybrid" not in modes:
+        parser.error("--min-recall-at-5 applies to hybrid retrieval; include hybrid in --modes")
     try:
         report = run_retrieval(load_questions(args.questions),
                                PackIndexes(make_embedder(args.embedder), args.index_root), modes)
@@ -152,7 +154,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"\nWrote {args.output}")
-    if args.min_recall_at_5 is not None and "hybrid" in report["summary"]:
+    if args.min_recall_at_5 is not None:
         overall = report["summary"]["hybrid"]["all"]
         recall = overall["recall@5"] / overall["questions"] if overall["questions"] else 0.0
         if recall < args.min_recall_at_5:

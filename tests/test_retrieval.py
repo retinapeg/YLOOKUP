@@ -116,6 +116,17 @@ def test_open_pack_index_builds_once_then_loads(tmp_path, monkeypatch):
     assert [c.chunk_id for c in second.chunks] == [c.chunk_id for c in first.chunks]
 
 
+def test_index_cache_key_changes_with_file_names(tmp_path):
+    import shutil
+
+    for name in ("quarterly_report.pdf", "capital_account.xlsx"):
+        shutil.copy(PACK / name, tmp_path / name)
+    before = index_directory(ingest_pack([tmp_path]), HashingEmbedder(), tmp_path / "idx")
+    (tmp_path / "quarterly_report.pdf").rename(tmp_path / "q3_report.pdf")
+    after = index_directory(ingest_pack([tmp_path]), HashingEmbedder(), tmp_path / "idx")
+    assert before != after
+
+
 def test_chunk_covers_pages_with_text_and_cells():
     page = SourceChunk(chunk_id="p", document_id="a" * 64, source="r.pdf", source_type="pdf",
                        kind=ChunkKind.TABLE, text="Fee   (GBP)\nQ3 2026     26,465.75", page=3,
@@ -166,6 +177,7 @@ def test_hybrid_search_returns_fused_ranks_with_provenance(pack_index):
 
 def test_retrieval_eval_runs_on_a_subset(tmp_path):
     subset = [q for q in QUESTIONS if q["pack"] == "pack-01"]
+    assert {q["corpus"] for q in subset} == {"rag_packs"}
     report = run_retrieval(subset, PackIndexes(HashingEmbedder(), tmp_path), ["hybrid", "bm25"])
     stats = report["summary"]["hybrid"]["all"]
     assert stats["questions"] == sum(1 for q in subset if q["answerable"])

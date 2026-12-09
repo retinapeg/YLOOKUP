@@ -67,6 +67,17 @@ def _money_text(value: str) -> str:
     return f"{Decimal(value):,.2f}"
 
 
+def _renderings(kind: str, value: str) -> List[str]:
+    """Ways the long packs print a value (ISO, UK and long dates; UK and EU amounts)."""
+    if kind == "money":
+        uk = _money_text(value.lstrip("-"))
+        eu = uk.replace(",", "_").replace(".", ",").replace("_", ".")
+        return [uk, eu, value.lstrip("-")]
+    year, month, day = value.split("-")
+    months = ("January February March April May June July August September October November December").split()
+    return [value, f"{day}/{month}/{year}", f"{int(day)} {months[int(month) - 1]} {year}"]
+
+
 def rag_pack_questions() -> List[dict]:
     manifest = json.loads((RAG_PACKS / "manifest.json").read_text(encoding="utf-8"))
     fact_ids = list(TEMPLATES)
@@ -142,18 +153,18 @@ def long_pack_questions() -> List[dict]:
                 continue
             value = gold["value"]
             page_text = pages[gold["page"] - 1]
-            rendered = _money_text(value.lstrip("-")) if kind == "money" else value
-            location = {"file": pack["file"], "page": gold["page"]}
-            if rendered in page_text:
-                location["contains"] = rendered
-            questions.append(dict(id=f"long-{stem}:{field}", corpus="long_packs", pack=stem, paths=[rel],
+            squashed = " ".join(page_text.split())
+            found = [text for text in _renderings(kind, value) if text in squashed]
+            assert found, f"{stem}:{field}: {value} not printed on page {gold['page']}"
+            location = {"file": pack["file"], "page": gold["page"], "contains": found[0]}
+            questions.append(dict(id=f"long-{stem}:{field}", corpus="long_packs", pack=f"long-{stem}", paths=[rel],
                                   question=question, answerable=True, answer={"kind": kind, "value": value},
                                   gold=[location]))
         for field, (question, patterns) in LONG_ABSENT.items():
             if (pack["gold"].get(field) or {}).get("page") is None:
                 question_id = f"long-{stem}:none-{field}"
                 _assert_absent(question_id, path.read_text(encoding="utf-8"), patterns)
-                questions.append(dict(id=question_id, corpus="long_packs", pack=stem, paths=[rel],
+                questions.append(dict(id=question_id, corpus="long_packs", pack=f"long-{stem}", paths=[rel],
                                       question=question, answerable=False, answer=None, gold=[],
                                       absent_patterns=patterns))
     return questions

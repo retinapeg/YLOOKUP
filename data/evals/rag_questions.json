@@ -1088,7 +1088,7 @@
     {
       "id": "long-pack-01:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-01",
+      "pack": "long-pack-01",
       "paths": [
         "data/evals/long_packs/pack-01.txt"
       ],
@@ -1109,7 +1109,7 @@
     {
       "id": "long-pack-01:due_date",
       "corpus": "long_packs",
-      "pack": "pack-01",
+      "pack": "long-pack-01",
       "paths": [
         "data/evals/long_packs/pack-01.txt"
       ],
@@ -1130,7 +1130,7 @@
     {
       "id": "long-pack-02:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-02",
+      "pack": "long-pack-02",
       "paths": [
         "data/evals/long_packs/pack-02.txt"
       ],
@@ -1151,7 +1151,7 @@
     {
       "id": "long-pack-02:due_date",
       "corpus": "long_packs",
-      "pack": "pack-02",
+      "pack": "long-pack-02",
       "paths": [
         "data/evals/long_packs/pack-02.txt"
       ],
@@ -1172,7 +1172,7 @@
     {
       "id": "long-pack-03:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-03",
+      "pack": "long-pack-03",
       "paths": [
         "data/evals/long_packs/pack-03.txt"
       ],
@@ -1193,7 +1193,7 @@
     {
       "id": "long-pack-03:due_date",
       "corpus": "long_packs",
-      "pack": "pack-03",
+      "pack": "long-pack-03",
       "paths": [
         "data/evals/long_packs/pack-03.txt"
       ],
@@ -1214,7 +1214,7 @@
     {
       "id": "long-pack-04:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-04",
+      "pack": "long-pack-04",
       "paths": [
         "data/evals/long_packs/pack-04.txt"
       ],
@@ -1235,7 +1235,7 @@
     {
       "id": "long-pack-04:due_date",
       "corpus": "long_packs",
-      "pack": "pack-04",
+      "pack": "long-pack-04",
       "paths": [
         "data/evals/long_packs/pack-04.txt"
       ],
@@ -1248,14 +1248,15 @@
       "gold": [
         {
           "file": "pack-04.txt",
-          "page": 27
+          "page": 27,
+          "contains": "22 October 2026"
         }
       ]
     },
     {
       "id": "long-pack-05:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-05",
+      "pack": "long-pack-05",
       "paths": [
         "data/evals/long_packs/pack-05.txt"
       ],
@@ -1276,7 +1277,7 @@
     {
       "id": "long-pack-05:due_date",
       "corpus": "long_packs",
-      "pack": "pack-05",
+      "pack": "long-pack-05",
       "paths": [
         "data/evals/long_packs/pack-05.txt"
       ],
@@ -1297,7 +1298,7 @@
     {
       "id": "long-pack-05:none-commitment_amount",
       "corpus": "long_packs",
-      "pack": "pack-05",
+      "pack": "long-pack-05",
       "paths": [
         "data/evals/long_packs/pack-05.txt"
       ],
@@ -1312,7 +1313,7 @@
     {
       "id": "long-pack-06:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-06",
+      "pack": "long-pack-06",
       "paths": [
         "data/evals/long_packs/pack-06.txt"
       ],
@@ -1325,14 +1326,15 @@
       "gold": [
         {
           "file": "pack-06.txt",
-          "page": 4
+          "page": 4,
+          "contains": "625.000,00"
         }
       ]
     },
     {
       "id": "long-pack-06:due_date",
       "corpus": "long_packs",
-      "pack": "pack-06",
+      "pack": "long-pack-06",
       "paths": [
         "data/evals/long_packs/pack-06.txt"
       ],
@@ -1353,7 +1355,7 @@
     {
       "id": "long-pack-07:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-07",
+      "pack": "long-pack-07",
       "paths": [
         "data/evals/long_packs/pack-07.txt"
       ],
@@ -1374,7 +1376,7 @@
     {
       "id": "long-pack-07:due_date",
       "corpus": "long_packs",
-      "pack": "pack-07",
+      "pack": "long-pack-07",
       "paths": [
         "data/evals/long_packs/pack-07.txt"
       ],
@@ -1395,7 +1397,7 @@
     {
       "id": "long-pack-08:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-08",
+      "pack": "long-pack-08",
       "paths": [
         "data/evals/long_packs/pack-08.txt"
       ],
@@ -1416,7 +1418,7 @@
     {
       "id": "long-pack-08:due_date",
       "corpus": "long_packs",
-      "pack": "pack-08",
+      "pack": "long-pack-08",
       "paths": [
         "data/evals/long_packs/pack-08.txt"
       ],
@@ -1437,7 +1439,7 @@
     {
       "id": "long-pack-09:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-09",
+      "pack": "long-pack-09",
       "paths": [
         "data/evals/long_packs/pack-09.txt"
       ],
@@ -1458,7 +1460,7 @@
     {
       "id": "long-pack-09:due_date",
       "corpus": "long_packs",
-      "pack": "pack-09",
+      "pack": "long-pack-09",
       "paths": [
         "data/evals/long_packs/pack-09.txt"
       ],
@@ -1471,14 +1473,15 @@
       "gold": [
         {
           "file": "pack-09.txt",
-          "page": 25
+          "page": 25,
+          "contains": "30/09/2026"
         }
       ]
     },
     {
       "id": "long-pack-10:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-10",
+      "pack": "long-pack-10",
       "paths": [
         "data/evals/long_packs/pack-10.txt"
       ],
@@ -1499,7 +1502,7 @@
     {
       "id": "long-pack-10:due_date",
       "corpus": "long_packs",
-      "pack": "pack-10",
+      "pack": "long-pack-10",
       "paths": [
         "data/evals/long_packs/pack-10.txt"
       ],
@@ -1520,7 +1523,7 @@
     {
       "id": "long-pack-11:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-11",
+      "pack": "long-pack-11",
       "paths": [
         "data/evals/long_packs/pack-11.txt"
       ],
@@ -1541,7 +1544,7 @@
     {
       "id": "long-pack-11:none-due_date",
       "corpus": "long_packs",
-      "pack": "pack-11",
+      "pack": "long-pack-11",
       "paths": [
         "data/evals/long_packs/pack-11.txt"
       ],
@@ -1556,7 +1559,7 @@
     {
       "id": "long-pack-12:capital_call_amount",
       "corpus": "long_packs",
-      "pack": "pack-12",
+      "pack": "long-pack-12",
       "paths": [
         "data/evals/long_packs/pack-12.txt"
       ],
@@ -1577,7 +1580,7 @@
     {
       "id": "long-pack-12:due_date",
       "corpus": "long_packs",
-      "pack": "pack-12",
+      "pack": "long-pack-12",
       "paths": [
         "data/evals/long_packs/pack-12.txt"
       ],

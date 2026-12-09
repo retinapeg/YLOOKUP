@@ -1,7 +1,7 @@
 # Handoff: hybrid retrieval (RAG 2/4) waits on the maths module
 
 - **Branch:** `feature/rag-retrieval` (from `main` at `0ce5422`, after RAG 1/4 merged)
-- **Code commit:** `a5de9d3`. This handoff file is added in the commit after it.
+- **Code commits:** `a5de9d3`, then review fixes in the commit that also updates this file.
 - **Pull request:** a draft. CI is red **on purpose** until the maths is implemented.
 
 ## Leo's next step
@@ -17,8 +17,8 @@ Implement the three functions in [`app/retrieval_maths.py`](../../app/retrieval_
 Acceptance, in order:
 
 ```bash
-python -m pytest -q tests/test_retrieval_maths.py   # 18 tests, hand-worked values in comments
-python -m pytest -q                                  # all 231 tests
+python -m pytest -q tests/test_retrieval_maths.py   # 20 tests, hand-worked values in comments
+python -m pytest -q                                  # all 234 tests
 python -m app.evals.rag retrieval --embedder fastembed --output rag-retrieval.json
 ```
 
@@ -28,11 +28,11 @@ The last command prints the **baseline** recall table: hybrid, BM25-only and den
 
 | Check | Result |
 | --- | --- |
-| `python -m pytest -q` | 210 passed, **21 failed**: the 18 maths tests and 3 search/eval tests. All raise `NotImplementedError` from the stubs. Nothing is skipped or deselected. |
+| `python -m pytest -q` | 211 passed, **23 failed**: the 20 maths tests and 3 search/eval tests. All raise `NotImplementedError` from the stubs. Nothing is skipped or deselected. |
 | `python -m app.evals --mode fixture --fail-on-regression` | Passes, unchanged. |
 | `python -m app.evals.rag retrieval` | Exits 2 with "Retrieval maths is not implemented yet". |
 
-**Plumbing check.** Before handing over, Claude patched an uncommitted throwaway implementation in from outside the repository to run the whole path: build, save, load, search and eval. All 231 tests passed. Those numbers are not the baseline and are not recorded here. The only signal worth knowing in advance is that dense-only retrieval does poorly on the long packs, whose pages repeat glossary boilerplate; hybrid holds up better there.
+**Plumbing check.** Before handing over, Claude patched an uncommitted throwaway implementation in from outside the repository to run the whole path: build, save, load, search and eval. All 234 tests passed. Those numbers are not the baseline and are not recorded here. The only signal worth knowing in advance is that dense-only retrieval does poorly on the long packs, whose pages repeat glossary boilerplate; hybrid holds up better there.
 
 ## Changed interfaces
 
