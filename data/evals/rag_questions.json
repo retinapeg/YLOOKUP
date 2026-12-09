@@ -1,0 +1,1599 @@
+{
+  "notice": "FICTIONAL - SYNTHETIC DATA. Questions over invented documents for software testing.",
+  "counts": {
+    "total": 69,
+    "answerable": 55,
+    "unanswerable": 14
+  },
+  "questions": [
+    {
+      "id": "pack-01:commitment",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "How much has Hollowmere County Pension Fund committed to the fund in total?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "15000000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 1,
+          "contains": "15,000,000.00"
+        },
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "15,000,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B4"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:unfunded_commitment",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "How much of the investor's commitment is still undrawn?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "7125000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 1,
+          "contains": "7,125,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B6"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:latest_call_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "How much was requested in capital call 06?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "1875000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "1,875,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D8"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:latest_call_due_date",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "When is payment for capital call 06 due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-28"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "2026-09-28"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "C8"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:first_call_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "What amount was drawn down in the very first capital call?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "900000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "900,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D3"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:first_distribution_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "How much was paid out in distribution D1?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "450000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "450,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "C12"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:management_fee_rate",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "What annual management fee rate does the fund charge?",
+      "answerable": true,
+      "answer": {
+        "kind": "percent",
+        "value": "1.75"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 3,
+          "contains": "1.75"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C2"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C3"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C4"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C5"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C6"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C7"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C8"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C9"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:current_quarter_fee",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "What management fee was charged for Q3 2026?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "26465.75",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 3,
+          "contains": "26,465.75"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "E9"
+        }
+      ]
+    },
+    {
+      "id": "pack-01:none-1",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "What carried interest rate does the manager receive?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "carried interest",
+        "\\bcarry\\b"
+      ]
+    },
+    {
+      "id": "pack-01:none-2",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "Who is the fund's auditor?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "\\bauditor",
+        "audited by"
+      ]
+    },
+    {
+      "id": "pack-01:none-other-company",
+      "corpus": "rag_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/rag_packs/pack-01"
+      ],
+      "question": "What is the fair value of Amber Analytics Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "amber\\ analytics\\ ltd"
+      ]
+    },
+    {
+      "id": "pack-02:first_call_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What amount was drawn down in the very first capital call?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "2500000.00",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "2,500,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D3"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:first_distribution_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "How much was paid out in distribution D1?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "300000.00",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "300,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "C14"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:management_fee_rate",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What annual management fee rate does the fund charge?",
+      "answerable": true,
+      "answer": {
+        "kind": "percent",
+        "value": "1.50"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 3,
+          "contains": "1.50"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C2"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C3"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C4"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C5"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C6"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C7"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C8"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "C9"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:current_quarter_fee",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What management fee was charged for Q3 2026?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "43479.45",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 3,
+          "contains": "43,479.45"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "E9"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:earliest_quarter_fee",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What management fee was charged for Q4 2024?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "23819.18",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "E2"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:nav",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What was the investor's net asset value at 30 September 2026?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "13542000.37",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "13,542,000.37"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B8"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:prior_quarter_nav",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What was the NAV at the end of the previous quarter?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "12323220.34",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "12,323,220.34"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:tvpi",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What is the fund's TVPI multiple?",
+      "answerable": true,
+      "answer": {
+        "kind": "multiple",
+        "value": "1.15"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "1.15"
+        }
+      ]
+    },
+    {
+      "id": "pack-02:none-1",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What is the investor's bank account number?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "account number",
+        "\\biban\\b",
+        "sort code"
+      ]
+    },
+    {
+      "id": "pack-02:none-2",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What is the fund's hurdle rate?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "hurdle",
+        "preferred return"
+      ]
+    },
+    {
+      "id": "pack-02:none-other-company",
+      "corpus": "rag_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/rag_packs/pack-02"
+      ],
+      "question": "What is the fair value of Cinder Health Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "cinder\\ health\\ ltd"
+      ]
+    },
+    {
+      "id": "pack-03:earliest_quarter_fee",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What management fee was charged for Q4 2024?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "6301.37",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Fees",
+          "cell": "E2"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:nav",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What was the investor's net asset value at 30 September 2026?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "5324800.37",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "5,324,800.37"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B8"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:prior_quarter_nav",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What was the NAV at the end of the previous quarter?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "5111808.36",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "5,111,808.36"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:tvpi",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the fund's TVPI multiple?",
+      "answerable": true,
+      "answer": {
+        "kind": "multiple",
+        "value": "1.13"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "1.13"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:net_irr",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the net IRR since inception?",
+      "answerable": true,
+      "answer": {
+        "kind": "percent",
+        "value": "8.7"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "8.7"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:largest_holding_fair_value",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the fair value of Amber Analytics Ltd?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "13267248.03",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 4,
+          "contains": "13,267,248.03"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Holdings",
+          "cell": "D23"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:smallest_holding_fair_value",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the fair value of the holding in Yarrow Robotics Ltd?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "332438.08",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Holdings",
+          "cell": "D27"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:commitment",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "How much has Tidewell Mutual Insurance Pool committed to the fund in total?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "8000000.00",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 1,
+          "contains": "8,000,000.00"
+        },
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "8,000,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B4"
+        }
+      ]
+    },
+    {
+      "id": "pack-03:none-1",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "When is the next capital call expected?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "next (capital )?call",
+        "expected to call"
+      ]
+    },
+    {
+      "id": "pack-03:none-2",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the fund's leverage ratio?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "leverage"
+      ]
+    },
+    {
+      "id": "pack-03:none-other-company",
+      "corpus": "rag_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/rag_packs/pack-03"
+      ],
+      "question": "What is the fair value of Ember Robotics Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "ember\\ robotics\\ ltd"
+      ]
+    },
+    {
+      "id": "pack-04:net_irr",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What is the net IRR since inception?",
+      "answerable": true,
+      "answer": {
+        "kind": "percent",
+        "value": "16.4"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "16.4"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:largest_holding_fair_value",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What is the fair value of Bramble Energy Ltd?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "10836005.29",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 4,
+          "contains": "10,836,005.29"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Holdings",
+          "cell": "D30"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:smallest_holding_fair_value",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What is the fair value of the holding in Heron Health Ltd?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "754872.71",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Holdings",
+          "cell": "D28"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:commitment",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "How much has Larchmont Charitable Foundation committed to the fund in total?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "12000000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 1,
+          "contains": "12,000,000.00"
+        },
+        {
+          "file": "quarterly_report.pdf",
+          "page": 5,
+          "contains": "12,000,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B4"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:unfunded_commitment",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "How much of the investor's commitment is still undrawn?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "5880000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 1,
+          "contains": "5,880,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Summary",
+          "cell": "B6"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:latest_call_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "How much was requested in capital call 07?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "420000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "420,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D9"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:latest_call_due_date",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "When is payment for capital call 07 due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-28"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "2026-09-28"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "C9"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:first_call_amount",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What amount was drawn down in the very first capital call?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "480000.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "quarterly_report.pdf",
+          "page": 2,
+          "contains": "480,000.00"
+        },
+        {
+          "file": "capital_account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D3"
+        }
+      ]
+    },
+    {
+      "id": "pack-04:none-1",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What carried interest rate does the manager receive?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "carried interest",
+        "\\bcarry\\b"
+      ]
+    },
+    {
+      "id": "pack-04:none-2",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "Who is the fund's auditor?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "\\bauditor",
+        "audited by"
+      ]
+    },
+    {
+      "id": "pack-04:none-other-company",
+      "corpus": "rag_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/rag_packs/pack-04"
+      ],
+      "question": "What is the fair value of Kittiwake Energy Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "kittiwake\\ energy\\ ltd"
+      ]
+    },
+    {
+      "id": "long-pack-01:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/evals/long_packs/pack-01.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "625000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-01.txt",
+          "page": 5,
+          "contains": "625,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-01:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-01",
+      "paths": [
+        "data/evals/long_packs/pack-01.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-18"
+      },
+      "gold": [
+        {
+          "file": "pack-01.txt",
+          "page": 6,
+          "contains": "2026-09-18"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-02:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/evals/long_packs/pack-02.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "650000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-02.txt",
+          "page": 12,
+          "contains": "650,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-02:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-02",
+      "paths": [
+        "data/evals/long_packs/pack-02.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-28"
+      },
+      "gold": [
+        {
+          "file": "pack-02.txt",
+          "page": 12,
+          "contains": "2026-09-28"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-03:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/evals/long_packs/pack-03.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "625000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-03.txt",
+          "page": 19,
+          "contains": "625,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-03:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-03",
+      "paths": [
+        "data/evals/long_packs/pack-03.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-25"
+      },
+      "gold": [
+        {
+          "file": "pack-03.txt",
+          "page": 19,
+          "contains": "2026-09-25"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-04:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/evals/long_packs/pack-04.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "450000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-04.txt",
+          "page": 26,
+          "contains": "450,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-04:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-04",
+      "paths": [
+        "data/evals/long_packs/pack-04.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-10-22"
+      },
+      "gold": [
+        {
+          "file": "pack-04.txt",
+          "page": 27
+        }
+      ]
+    },
+    {
+      "id": "long-pack-05:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-05",
+      "paths": [
+        "data/evals/long_packs/pack-05.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "360000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-05.txt",
+          "page": 7,
+          "contains": "360,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-05:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-05",
+      "paths": [
+        "data/evals/long_packs/pack-05.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-24"
+      },
+      "gold": [
+        {
+          "file": "pack-05.txt",
+          "page": 7,
+          "contains": "2026-09-24"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-05:none-commitment_amount",
+      "corpus": "long_packs",
+      "pack": "pack-05",
+      "paths": [
+        "data/evals/long_packs/pack-05.txt"
+      ],
+      "question": "What is the investor's total commitment to the fund?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "commitment amount\\s*:"
+      ]
+    },
+    {
+      "id": "long-pack-06:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-06",
+      "paths": [
+        "data/evals/long_packs/pack-06.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "625000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-06.txt",
+          "page": 4
+        }
+      ]
+    },
+    {
+      "id": "long-pack-06:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-06",
+      "paths": [
+        "data/evals/long_packs/pack-06.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-21"
+      },
+      "gold": [
+        {
+          "file": "pack-06.txt",
+          "page": 4,
+          "contains": "2026-09-21"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-07:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-07",
+      "paths": [
+        "data/evals/long_packs/pack-07.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "-125000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-07.txt",
+          "page": 17,
+          "contains": "125,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-07:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-07",
+      "paths": [
+        "data/evals/long_packs/pack-07.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-22"
+      },
+      "gold": [
+        {
+          "file": "pack-07.txt",
+          "page": 18,
+          "contains": "2026-09-22"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-08:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-08",
+      "paths": [
+        "data/evals/long_packs/pack-08.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "625000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-08.txt",
+          "page": 10,
+          "contains": "625,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-08:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-08",
+      "paths": [
+        "data/evals/long_packs/pack-08.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-30"
+      },
+      "gold": [
+        {
+          "file": "pack-08.txt",
+          "page": 10,
+          "contains": "2026-09-30"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-09:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-09",
+      "paths": [
+        "data/evals/long_packs/pack-09.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "350000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-09.txt",
+          "page": 25,
+          "contains": "350,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-09:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-09",
+      "paths": [
+        "data/evals/long_packs/pack-09.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-30"
+      },
+      "gold": [
+        {
+          "file": "pack-09.txt",
+          "page": 25
+        }
+      ]
+    },
+    {
+      "id": "long-pack-10:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-10",
+      "paths": [
+        "data/evals/long_packs/pack-10.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "275000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-10.txt",
+          "page": 14,
+          "contains": "275,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-10:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-10",
+      "paths": [
+        "data/evals/long_packs/pack-10.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-26"
+      },
+      "gold": [
+        {
+          "file": "pack-10.txt",
+          "page": 15,
+          "contains": "2026-09-26"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-11:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-11",
+      "paths": [
+        "data/evals/long_packs/pack-11.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "200000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-11.txt",
+          "page": 15,
+          "contains": "200,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-11:none-due_date",
+      "corpus": "long_packs",
+      "pack": "pack-11",
+      "paths": [
+        "data/evals/long_packs/pack-11.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "absent_patterns": [
+        "due date\\s*:"
+      ]
+    },
+    {
+      "id": "long-pack-12:capital_call_amount",
+      "corpus": "long_packs",
+      "pack": "pack-12",
+      "paths": [
+        "data/evals/long_packs/pack-12.txt"
+      ],
+      "question": "How much capital does the current notice call from the investor?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "375000.00"
+      },
+      "gold": [
+        {
+          "file": "pack-12.txt",
+          "page": 16,
+          "contains": "375,000.00"
+        }
+      ]
+    },
+    {
+      "id": "long-pack-12:due_date",
+      "corpus": "long_packs",
+      "pack": "pack-12",
+      "paths": [
+        "data/evals/long_packs/pack-12.txt"
+      ],
+      "question": "By what date must the current capital call be paid?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-09-28"
+      },
+      "gold": [
+        {
+          "file": "pack-12.txt",
+          "page": 16,
+          "contains": "2026-09-28"
+        }
+      ]
+    }
+  ]
+}

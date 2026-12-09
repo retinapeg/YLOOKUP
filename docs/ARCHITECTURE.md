@@ -47,6 +47,8 @@ The XLSX file is a genuine synthetic workbook and its relevant cell addresses ar
 | Deterministic normalization | `app/normalization.py` | Fail-closed monetary and currency normalization used by financial controls |
 | Extraction | `app/extraction.py` | PDF/TXT reading, labelled deterministic extraction, and optional grounded model extraction |
 | Retrieval ingestion | `app/ingestion.py` | Structure-aware chunking of PDF/TXT/XLSX/CSV into `SourceChunk` records with page/section or sheet/cell-range provenance |
+| Hybrid retrieval | `app/retrieval.py`, `app/retrieval_maths.py` | Per-pack on-disk index, BM25 + dense embeddings fused by RRF; the three scoring functions live in one small module |
+| RAG evaluation | `app/evals/rag.py`, `data/evals/rag_questions.json` | Recall@k of retrieval over the synthetic packs, with unanswerable questions kept for refusal checks |
 | Reconciliation | `app/reconciliation.py` | Exact expected-versus-observed controls, status, severity, and difference calculation |
 | Independent review | `app/review.py` | Evidence-only findings that cannot mutate or clear reconciliation |
 | Audit persistence | `app/storage.py` | Append-only document-scoped SQLite events and read APIs |
