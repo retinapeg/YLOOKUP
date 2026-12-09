@@ -193,19 +193,25 @@ def _page_lines(text: str) -> List[_Line]:
 
 
 def _chrome_key(line: str) -> str:
-    return re.sub(r"\d+", "#", " ".join(line.split()))
+    collapsed = " ".join(line.split())
+    return re.sub(r"(?i)\bpage\s+\d+(\s+of\s+\d+)?", "Page #", collapsed)
 
 
 def running_chrome(pages: Sequence[str]) -> set:
-    """Lines repeated at the top or bottom of at least half the pages (and two or more)."""
-    if len(pages) < 2:
-        return set()
+    """Single-cell lines that open or close at least three pages and half of all pages.
+
+    Only "Page N" numbers are ignored when comparing, so numbered headings such
+    as "Schedule 1" and "Schedule 2" stay distinct. Table rows (two or more
+    cells) are never chrome, so a column header repeated on each page of a
+    long table stays with its table.
+    """
     counts: dict = {}
     for text in pages:
         lines = [line for line in text.split("\n") if line.strip()]
-        for key in {_chrome_key(line) for line in lines[:2] + lines[-2:]}:
+        edges = {_chrome_key(line) for line in lines[:1] + lines[-1:] if len(_cells(line)) == 1}
+        for key in edges:
             counts[key] = counts.get(key, 0) + 1
-    return {key for key, count in counts.items() if count >= 2 and count * 2 >= len(pages)}
+    return {key for key, count in counts.items() if count >= 3 and count * 2 >= len(pages)}
 
 
 def _page_blocks(text: str, chrome: frozenset = frozenset()) -> List[_Block]:
@@ -225,7 +231,7 @@ def _page_blocks(text: str, chrome: frozenset = frozenset()) -> List[_Block]:
         # Headings may sit directly above a paragraph or table with no blank line.
         # Repeated running headers/footers ("chrome") are never headings.
         while group:
-            if _chrome_key(group[0].text) in chrome:
+            if len(_cells(group[0].text)) == 1 and _chrome_key(group[0].text) in chrome:
                 blocks.append(_Block([group[0]], "text"))
             elif is_heading(group[0].text):
                 blocks.append(_Block([group[0]], "heading"))
@@ -348,12 +354,18 @@ def _format_number(value: Union[int, float, Decimal], number_format: str = "Gene
         section = sections[1]
         number = -number
     body = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.|_.', "", section)
-    if body.strip().lower() in ("", "general", "@") or not re.search(r"[0#]", body):
+    if (
+        body.strip().lower() in ("", "general", "@")
+        or not re.search(r"[0#]", body)
+        or "/" in body  # fractions: show the exact value rather than a wrong rounding
+    ):
         original = Decimal(str(value))
         return str(int(original)) if original == original.to_integral_value() else str(original)
 
     decimals = re.search(r"\.([0#]+)", body)
     places = len(decimals.group(1)) if decimals else 0
+    required = decimals.group(1).count("0") if decimals else 0  # '#' digits are optional
+    integer_zeros = len(re.findall(r"0", body.split(".")[0].split("E")[0].split("e")[0]))
     if re.search(r"[0#]E[+-]", body, re.IGNORECASE):
         mantissa, exponent = f"{number:.{places}E}".split("E")
         text = f"{mantissa}E{int(exponent):+03d}"
@@ -363,7 +375,16 @@ def _format_number(value: Union[int, float, Decimal], number_format: str = "Gene
         quantum = Decimal(1).scaleb(-places)
         rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
         grouping = "," if "," in body.split(".")[0] else ""
-        text = f"{rounded:{grouping}.{places}f}" + ("%" if "%" in body else "")
+        text = f"{rounded:{grouping}.{places}f}"
+        if places > required:
+            whole, _, fraction = text.partition(".")
+            fraction = fraction.rstrip("0").ljust(required, "0")
+            text = f"{whole}.{fraction}" if fraction else whole
+        if integer_zeros > 1 and not grouping:
+            negative = text.startswith("-")
+            whole, dot, fraction = text.lstrip("-").partition(".")
+            text = ("-" if negative else "") + whole.zfill(integer_zeros) + dot + fraction
+        text += "%" if "%" in body else ""
     if negative_section and "(" in section and ")" in section:
         return f"({text})"
     if negative_section and "-" in body:

@@ -425,6 +425,8 @@ def facts_for(pack: Pack) -> List[dict]:
     ]
     values = [fact["value"] for fact in facts]
     assert len(set(values)) == len(values), f"{pack.spec['pack']}: two facts share a value"
+    other = {call["pct"] for call in pack.calls} | {fee["basis"] for fee in pack.fees}
+    assert not other & set(values), f"{pack.spec['pack']}: a fact equals another printed figure"
     for fact in facts:
         if fact["kind"] == "money":
             fact["currency"] = cur

@@ -153,6 +153,32 @@ def test_running_page_header_does_not_replace_the_carried_section(tmp_path):
     assert all(section != "ACME REPORT HEADER" for _, section in sections)
 
 
+def test_repeated_table_header_stays_with_its_table(tmp_path):
+    header = "Company   Sector   Cost"
+    pages = [f"Holdings\n{header}\nA Ltd   Tech   1.00\nB Ltd   Tech   2.00"] + [
+        f"{header}\nC{n} Ltd   Tech   3.00\nD{n} Ltd   Tech   4.00" for n in range(3)
+    ]
+    path = tmp_path / "doc.txt"
+    path.write_text("\f".join(pages), encoding="utf-8")
+    chunks = ingest_document(path).chunks
+    assert [chunk.kind for chunk in chunks] == [ChunkKind.TABLE] * 4
+    assert all(header in chunk.text for chunk in chunks)
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        ["Schedule 1\nText one.", "Schedule 2\nText two.", "Schedule 3\nText three."],
+        ["Summary\nFirst.", "Summary\nSecond."],
+    ],
+)
+def test_numbered_or_two_page_headings_are_not_chrome(tmp_path, pages):
+    path = tmp_path / "doc.txt"
+    path.write_text("\f".join(pages), encoding="utf-8")
+    sections = [chunk.section for chunk in ingest_document(path).chunks]
+    assert sections == [page.split("\n")[0] for page in pages]
+
+
 @pytest.mark.parametrize(
     ("value", "number_format", "expected"),
     [
@@ -164,6 +190,11 @@ def test_running_page_header_does_not_replace_the_carried_section(tmp_path):
         (123456.0, "0.00E+00", "1.23E+05"),
         (15000000, "#,##0.00", "15,000,000.00"),
         (1234.5, "General", "1234.5"),
+        (2.5, "# ?/?", "2.5"),
+        (1234.0, "#,##0.##", "1,234"),
+        (1234.5, "#,##0.##", "1,234.5"),
+        (12, "00000", "00012"),
+        (-5, "#,##0.00_);(#,##0.00)", "(5.00)"),
         (-3.0, "General", "-3"),
     ],
 )
