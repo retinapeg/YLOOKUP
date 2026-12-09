@@ -17,7 +17,9 @@ Heuristics (deliberately simple and documented, not a general layout parser):
   lines, and most of them, split into two or more cells on runs of 2+ spaces,
   tabs or ``|``.
 * A line is a **heading** when it is short and numbered (``2. Drawdowns``),
-  ALL CAPS, or a short title-like line with no colon and no closing punctuation.
+  ALL CAPS, or a short title-like line with no colon and no closing punctuation,
+  unless it is running chrome: a line repeated at the top or bottom of at least
+  half the pages (digits ignored), such as a page header.
 * A spreadsheet block has a **header row** when it is at least three columns
   wide and its first row is all non-numeric text. A single-cell first row is a
   block title. Two-column blocks are read as key/value pairs without a header.
@@ -30,7 +32,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
@@ -190,7 +192,23 @@ def _page_lines(text: str) -> List[_Line]:
     return lines
 
 
-def _page_blocks(text: str) -> List[_Block]:
+def _chrome_key(line: str) -> str:
+    return re.sub(r"\d+", "#", " ".join(line.split()))
+
+
+def running_chrome(pages: Sequence[str]) -> set:
+    """Lines repeated at the top or bottom of at least half the pages (and two or more)."""
+    if len(pages) < 2:
+        return set()
+    counts: dict = {}
+    for text in pages:
+        lines = [line for line in text.split("\n") if line.strip()]
+        for key in {_chrome_key(line) for line in lines[:2] + lines[-2:]}:
+            counts[key] = counts.get(key, 0) + 1
+    return {key for key, count in counts.items() if count >= 2 and count * 2 >= len(pages)}
+
+
+def _page_blocks(text: str, chrome: frozenset = frozenset()) -> List[_Block]:
     groups: List[List[_Line]] = []
     current: List[_Line] = []
     for line in _page_lines(text):
@@ -204,12 +222,15 @@ def _page_blocks(text: str) -> List[_Block]:
 
     blocks: List[_Block] = []
     for group in groups:
-        if _is_table(group):
-            blocks.append(_Block(group, "table"))
-            continue
-        # Headings may sit directly above their paragraph with no blank line.
-        while group and is_heading(group[0].text):
-            blocks.append(_Block([group[0]], "heading"))
+        # Headings may sit directly above a paragraph or table with no blank line.
+        # Repeated running headers/footers ("chrome") are never headings.
+        while group:
+            if _chrome_key(group[0].text) in chrome:
+                blocks.append(_Block([group[0]], "text"))
+            elif is_heading(group[0].text):
+                blocks.append(_Block([group[0]], "heading"))
+            else:
+                break
             group = group[1:]
         if not group:
             continue
@@ -233,6 +254,7 @@ def _chunk_pages(
 ) -> List[SourceChunk]:
     chunks: List[SourceChunk] = []
     section: Optional[str] = None
+    chrome = frozenset(running_chrome(pages))
 
     def emit(
         page_number: int,
@@ -263,7 +285,7 @@ def _chunk_pages(
         pending_has_content = False
         pending_section = section  # sections carry over page breaks
 
-        for block in _page_blocks(page_text):
+        for block in _page_blocks(page_text, chrome):
             if block.kind == "heading":
                 section = block.lines[0].text.strip()
                 if pending_start is not None and not pending_has_content:
@@ -310,17 +332,43 @@ Grid = List[Tuple[int, List[str]]]  # (1-based row number, cell texts from colum
 
 
 def _format_number(value: Union[int, float, Decimal], number_format: str = "General") -> str:
+    """Render a number roughly as Excel displays it for common formats.
+
+    Supports General, fixed decimals, thousands separators, percentages,
+    scientific notation and a negative section such as ``#,##0.00;(#,##0.00)``.
+    Dates are handled by the caller; other format features are ignored.
+    """
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    grouping = "," if "," in number_format else ""
-    match = re.search(r"0\.(0+)", number_format)
-    if match:  # the workbook's own display precision, e.g. "#,##0.00"
-        return f"{{:{grouping}.{len(match.group(1))}f}}".format(value)
-    if isinstance(value, int):
-        return f"{{:{grouping}d}}".format(value)
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+    sections = number_format.split(";")
+    section = sections[0]
+    number = Decimal(str(value))
+    negative_section = number < 0 and len(sections) > 1 and bool(sections[1].strip())
+    if negative_section:  # the section itself shows the sign, e.g. (1.00) or -1.00
+        section = sections[1]
+        number = -number
+    body = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.|_.', "", section)
+    if body.strip().lower() in ("", "general", "@") or not re.search(r"[0#]", body):
+        original = Decimal(str(value))
+        return str(int(original)) if original == original.to_integral_value() else str(original)
+
+    decimals = re.search(r"\.([0#]+)", body)
+    places = len(decimals.group(1)) if decimals else 0
+    if re.search(r"[0#]E[+-]", body, re.IGNORECASE):
+        mantissa, exponent = f"{number:.{places}E}".split("E")
+        text = f"{mantissa}E{int(exponent):+03d}"
+    else:
+        if "%" in body:
+            number *= 100
+        quantum = Decimal(1).scaleb(-places)
+        rounded = number.quantize(quantum, rounding=ROUND_HALF_UP)
+        grouping = "," if "," in body.split(".")[0] else ""
+        text = f"{rounded:{grouping}.{places}f}" + ("%" if "%" in body else "")
+    if negative_section and "(" in section and ")" in section:
+        return f"({text})"
+    if negative_section and "-" in body:
+        return f"-{text}"
+    return text
 
 
 def _format_cell(value: object, number_format: str = "General") -> str:
@@ -464,7 +512,10 @@ def ingest_document(path: Union[str, Path], *, source_name: Optional[str] = None
         raise IngestionError(f"Unsupported document type: {suffix or 'none'}")
     source = source_name or path.name
     source_type = suffix.lstrip(".")
-    document_id = document_digest(path)
+    try:
+        document_id = document_digest(path)
+    except OSError as exc:
+        raise IngestionError(f"Could not read {source}: {type(exc).__name__}") from exc
     warnings: List[str] = []
 
     try:
