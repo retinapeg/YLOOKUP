@@ -97,6 +97,16 @@ extract_document(path, *, extractor=None, case_id=None) -> ExtractedDocument
 
 The default extractor is deterministic and offline. The optional OpenAI-compatible extractor uses the same result contract. Model fields are accepted only when their page, evidence occurrence, confidence, field name, and typed value validate. Provider absence or invalid output returns a disclosed deterministic fallback when one is available.
 
+### Retrieval ingestion
+
+```python
+from app.ingestion import ingest_document, ingest_pack, cell_in_range
+ingest_document(path, *, source_name=None) -> IngestedDocument
+ingest_pack(paths) -> list[IngestedDocument]
+```
+
+Ingestion turns PDF, TXT, XLSX and CSV files into `SourceChunk` records (in `app/models.py`) for retrieval. A chunk has exactly one locator: `page` plus page-local half-open `char_start`/`char_end` offsets and an optional `section`, or `sheet` plus an A1 `cell_range` and optional repeated `header_range`. `chunk.text` equals the normalized page text at those offsets. PDF/TXT chunks follow pages and section headings and keep each table block whole; spreadsheet chunks follow sheets and blank-row-separated table blocks, in groups of `SHEET_ROWS_PER_CHUNK` rows, each repeating the block header. Chunk IDs are derived from the document SHA-256 and are stable for identical bytes. Ingestion never interprets financial values and raises `IngestionError` for unsupported or unreadable files; a PDF without text returns no chunks and a warning.
+
 ### Reconciliation
 
 ```python

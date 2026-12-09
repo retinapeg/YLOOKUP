@@ -46,6 +46,7 @@ The XLSX file is a genuine synthetic workbook and its relevant cell addresses ar
 | Domain types | `app/models.py` | Pydantic records, extracted fields, reconciliation results, and human audit events |
 | Deterministic normalization | `app/normalization.py` | Fail-closed monetary and currency normalization used by financial controls |
 | Extraction | `app/extraction.py` | PDF/TXT reading, labelled deterministic extraction, and optional grounded model extraction |
+| Retrieval ingestion | `app/ingestion.py` | Structure-aware chunking of PDF/TXT/XLSX/CSV into `SourceChunk` records with page/section or sheet/cell-range provenance |
 | Reconciliation | `app/reconciliation.py` | Exact expected-versus-observed controls, status, severity, and difference calculation |
 | Independent review | `app/review.py` | Evidence-only findings that cannot mutate or clear reconciliation |
 | Audit persistence | `app/storage.py` | Append-only document-scoped SQLite events and read APIs |
