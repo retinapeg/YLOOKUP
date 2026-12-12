@@ -252,7 +252,7 @@ def _requires_human_review(item: Any, review_report: Any) -> bool:
         return True
     field = str(getattr(item, "field", ""))
     finding = _review_finding(review_report, field)
-    return bool(getattr(finding, "requires_human_review", False))
+    return finding is None or bool(getattr(finding, "requires_human_review", True))
 
 
 def _escalated_items(report: Any, review_report: Any) -> list[Any]:
@@ -801,7 +801,15 @@ def _render_answer(result: AnswerResult, question: str) -> None:
             if citation.char_start is not None:
                 st.caption(f"Normalized page characters {citation.char_start}–{citation.char_end} "
                            "(exclusive end). Highlighted below.")
-            before, match, after = source.text.partition(citation.quote)
+            if citation.char_start is None:
+                start = source.text.find(citation.quote)
+            else:
+                start = citation.char_start - source.char_start
+            end = start + len(citation.quote)
+            if start < 0 or source.text[start:end] != citation.quote:
+                st.error("The citation could not be verified. Check the original source.")
+                return
+            before, match, after = source.text[:start], source.text[start:end], source.text[end:]
             st.markdown(
                 f'<pre class="source-preview">{_escape_source(before)}<mark>{_escape_source(match)}</mark>'
                 f'{_escape_source(after)}</pre>', unsafe_allow_html=True,
