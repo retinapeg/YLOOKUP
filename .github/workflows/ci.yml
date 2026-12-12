@@ -24,6 +24,7 @@ jobs:
       - run: python -m pytest -q
       - run: python -m scripts.smoke_demo
       - run: python -m scripts.replay_handover
+      - run: python -m app.evals.packages
       - run: python -m app.evals --mode fixture --fail-on-regression
       # The local embedding model (~65 MB) downloads once without any key, then
       # comes from this cache; the evaluation itself makes no network calls.
