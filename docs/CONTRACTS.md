@@ -1,29 +1,16 @@
 # Integration contracts
 
-The normative, detailed interface specification is
-[AGENT_CONTRACTS.md](AGENT_CONTRACTS.md). This stable path is the entry point
-requested for cross-machine integration and intentionally does not duplicate
-that specification.
+[Agent contracts](AGENT_CONTRACTS.md) defines the callable interfaces, evidence requirements, status meanings and migration rules. [Architecture](ARCHITECTURE.md#implemented-flow) shows the two workflows.
 
-The canonical workflow is:
+| Task | Entry point | Result |
+| --- | --- | --- |
+| Read a document | `ingest_bytes` or `ingest_document` | `IngestedDocument` with source hash and located chunks |
+| Select a register row | `parse_register` followed by explicit selection | `RegisterRow` with a `FundRecord` and cell evidence |
+| Index a pack | `local_index` | `HybridIndex` |
+| Ask a question | `ask` | `AnswerResult` with cited fact or abstention, context and ranks |
+| Extract a notice | `extract_indexed_document` or `extract_document` | `ExtractedDocument` |
+| Compare values | `reconcile_document` | `ReconciliationReport` |
+| Review support | `review_reconciliation` | `ReviewReport` |
+| Record a human action | `AuditStore.append` | Persisted `AuditEvent` |
 
-```text
-extract_document -> ExtractedDocument
-reconcile_document(FundRecord, ExtractedDocument) -> ReconciliationReport
-review_reconciliation(ReconciliationReport) -> ReviewReport
-AuditStore.append(AuditEvent) -> persisted append-only decision
-```
-
-Core rules:
-
-- canonical domain types live in `app/models.py`;
-- financial parsing and currency normalization live in `app/normalization.py`;
-- reconciliation is deterministic and independent of model output;
-- evidence review cannot mutate extraction or clear a control break;
-- human decisions are document-scoped, reasoned, and append-only;
-- fixture evaluation must execute the current production modules and retain
-  denominators, provenance, and failed cases.
-
-Any interface migration must update the normative contract, architecture,
-callers, persistence compatibility, fixtures, evaluation labels, and tests in
-the same branch.
+Preserve the original evidence throughout. Models may interpret text. Deterministic controls own arithmetic and exception status. Only a human can record a decision, and that decision leaves the original comparison intact.

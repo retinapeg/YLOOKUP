@@ -28,7 +28,7 @@ No API key or network access is needed after the dependencies are installed.
 
 ## System architecture
 
-![System architecture: analyst input, upload validation, deterministic extractor, reconciliation against a checked-in synthetic fund record, evidence reviewer, human exception queue and append-only SQLite audit log, with an optional OpenAI-compatible model and a fixture eval harness](images/architecture.svg)
+[Architecture](ARCHITECTURE.md#implemented-flow)
 
 *Purple: model call · blue: deterministic code · green: human · amber: evaluation · grey: storage · dashed: external, optional, mocked or planned*
 

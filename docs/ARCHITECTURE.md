@@ -1,93 +1,89 @@
 # Architecture
 
-FundOps Control Room is an offline-first Streamlit application that demonstrates an evidence-preserving capital-call control workflow. It runs as one local Python process so the demo is dependable, while keeping domain boundaries explicit enough to extract into services later.
+FundOps Control Room runs in a local Streamlit process. The analyst can reconcile one notice against a selected investor record or ask for one fact across a document pack. Both workspaces use the same source readers and ranking code. Only the reconciliation workspace can record a human decision.
 
 ## Implemented flow
 
 ```mermaid
 flowchart TD
-    subgraph Inputs
-        P[PDF or TXT capital-call notice]
-        X[XLSX investor register]
-        J[Checked-in canonical JSON row]
-    end
+    pack["PDF · TXT · XLSX · CSV"] --> source["Validate and hash bytes"]
+    source --> chunks["Page spans and sheet ranges"]
+    chunks --> scope["BM25 · dense · hybrid · full"]
+    scope -->|Question| answer["Cited fact or abstention"]
+    scope -->|One notice| fields["Grounded notice fields"]
+    source -->|Register| row["Select expected row"]
+    fields -->|Observed| controls["Deterministic checks"]
+    row -->|Expected| controls
+    controls --> review["Independent evidence review"]
+    review -->|Control or evidence exception| human["Human decision and reason"]
+    human --> audit[("Append-only SQLite history")]
 
-    P --> V[Validate size, suffix, MIME, and structure]
-    V --> T[Random temporary file]
-    T --> E[Structured extraction]
-    E --> PR[Typed value plus provenance]
-    PR --> N[Deterministic normalization]
-    X -. displayed and downloadable fixture .-> J
-    J --> FR[FundRecord]
-    N --> R[Deterministic reconciliation]
-    FR --> R
-    R --> IR[Independent evidence review]
-    IR --> Q[Exception queue]
-    Q --> HD[Human decision with reason]
-    HD --> A[(Append-only SQLite audit history)]
-
-    subgraph Evaluation
-        G[Versioned synthetic gold corpus]
-        ER[Evaluation runner]
-        M[Generated metrics, gates, and failed cases]
-        G --> ER --> M
-    end
-    ER --> E
-    ER --> R
-    ER --> IR
+    classDef evidence fill:#edf4fb,stroke:#2f5d8a,color:#172c37
+    classDef decision fill:#e7f5ee,stroke:#17634f,color:#103f36
+    classDef check fill:#fff3e0,stroke:#936419,color:#4a3413
+    class source,chunks,scope,answer,fields evidence
+    class row,human,audit decision
+    class controls,review check
 ```
 
-The XLSX file is a genuine synthetic workbook and its relevant cell addresses are displayed in the demo. The current application does not parse that workbook into the live record: it loads a checked-in JSON snapshot that matches the selected row. This boundary is intentional and visible rather than presented as a connector that does not exist.
+The [diagram source](architecture.mmd) shows the two routes. In the Northstar demo, the app reads the amount from `LP Register!I2` and the due date from `LP Register!M2`. It checks the selected row against the bundled JSON fixture. A mismatch between these fixtures stops the demo. A new register upload requires the analyst to select a physical row. Uploading only a notice keeps the expected record shown on screen.
 
 ## Canonical module ownership
 
-| Concern | Canonical implementation | Responsibility |
+| Concern | Implementation | Responsibility |
 | --- | --- | --- |
-| Domain types | `app/models.py` | Pydantic records, extracted fields, reconciliation results, and human audit events |
-| Deterministic normalization | `app/normalization.py` | Fail-closed monetary and currency normalization used by financial controls |
-| Extraction | `app/extraction.py` | PDF/TXT reading, labelled deterministic extraction, and optional grounded model extraction |
-| Retrieval ingestion | `app/ingestion.py` | Structure-aware chunking of PDF/TXT/XLSX/CSV into `SourceChunk` records with page/section or sheet/cell-range provenance |
-| Hybrid retrieval | `app/retrieval.py`, `app/retrieval_maths.py` | Per-pack on-disk index, BM25 + dense embeddings fused by RRF; the three scoring functions live in one small module |
-| RAG evaluation | `app/evals/rag.py`, `data/evals/rag_questions.json` | Recall@k of retrieval over the synthetic packs, with unanswerable questions kept for refusal checks |
-| Reconciliation | `app/reconciliation.py` | Exact expected-versus-observed controls, status, severity, and difference calculation |
-| Independent review | `app/review.py` | Evidence-only findings that cannot mutate or clear reconciliation |
-| Audit persistence | `app/storage.py` | Append-only document-scoped SQLite events and read APIs |
-| Upload safety | `app/file_handling.py` | Bounded structural validation, random staging paths, and cleanup |
-| Public failures | `app/errors.py` | Allowlisted error codes, stages, safe messages, and request IDs |
-| Observability | `app/observability.py` | Redacted per-stage JSON telemetry with no free-form document metadata |
-| Evaluation | `app/evals/` | Gold loading, current-code execution, metrics, gates, artifacts, and UI adapter |
-| Orchestration/UI | `streamlit_app.py` | Session state, workflow invocation, exception decisions, and generated eval display |
+| Domain types | `app/models.py` | Fund records, evidence, answers, controls and audit events |
+| Intake | `app/file_handling.py`, `app/ingestion.py` | Validate bytes, read pages and sheets, identify archived or suspect material and retain source coordinates |
+| Expected record | `app/register.py` | Parse eligible XLSX or CSV rows with cell evidence independently of the notice |
+| Retrieval | `app/retrieval.py`, `app/retrieval_maths.py` | Build an index per pack and rank evidence using BM25, cosine similarity and reciprocal rank fusion |
+| Answers | `app/ask.py`, `app/answers.py` | Select context for the CLI and UI, verify a single literal fact or abstain |
+| Notice extraction | `app/extraction.py` | Read a PDF or TXT notice, ground field values and retain retrieval traces and warnings |
+| Financial checks | `app/normalization.py`, `app/reconciliation.py` | Normalize financial values and compare them with deterministic rules |
+| Independent review | `app/review.py` | Assess each field's evidence and identify the cases a person must review |
+| Decision history | `app/storage.py` | Append and query document-scoped events in SQLite |
+| Failure handling | `app/errors.py`, `app/observability.py` | Provide safe messages, request IDs and structured stage logs |
+| Evaluation | `app/evals/` | Validate synthetic sources, replay application code and measure outcomes |
+| Workflow | `streamlit_app.py` | Manage session state, display both sources, collect human decisions and show evaluation results |
 
-There is one implementation for each concern. Compatibility names such as `ReconciliationResult` and `reconcile_records` are aliases to the canonical implementation, not competing models or engines.
+See [Agent contracts](AGENT_CONTRACTS.md) for callable interfaces, status meanings and migration rules.
 
 ## Trust boundaries
 
-### Input and temporary storage
+### Source evidence
 
-Uploads are checked before parsing. The application accepts only allowlisted formats, applies a 10 MiB limit, checks signatures/package structure, writes to a random temporary location, and deletes that copy after processing. Original bytes remain only in active Streamlit session state so the user can download the source during the demo.
+The app validates the filename, supplied MIME type, byte size and structure. It hashes and parses the same byte snapshot. The host never uses an uploaded filename as a filesystem path. Each file is limited to 10 MiB. The question workspace accepts up to eight uploaded files totalling 25 MiB. Readers also bound page counts, workbook dimensions and extracted text.
 
-### Optional model extraction
+A page quotation points into normalized page text. A workbook quotation points to a specific cell within a rendered row. Raw bytes remain available in the session for comparison with the rendered evidence. A scanned PDF without a text layer cannot support a quotation. The app has no OCR step. It never evaluates spreadsheet formulas.
 
-The model may propose structured fields, but every accepted field must use a known name, coerce into the domain type, include a finite confidence, cite a valid page, and quote evidence present on that page. Invalid or partial model output is discarded or filled by the deterministic extractor with per-field method provenance. Provider failure produces a disclosed fallback; it does not bypass reconciliation.
+Treat all document text, titles, filenames and cells as untrusted. The readers mark detected instructions and archived material before ranking. Detection is heuristic. An archived passage can rank highly and still be ineligible. Question answering skips suspect passages. For notices with a detected instruction the app suppresses both model stages, preserves deterministic findings and routes every field to a person.
 
-### Deterministic normalization and reconciliation
+### Selection and grounding
 
-Financial values are normalized with fail-closed locale and accounting rules. Ambiguous or unsupported syntax becomes a review state instead of a guessed amount. Reconciliation uses `Decimal`, exact dates, explicit missing handling, currency controls, stable severities, and zero monetary tolerance by default. No network call or model response participates in comparison arithmetic.
+BM25 is the default in Streamlit. It and the full-document path work offline after setup. Dense and hybrid search use local FastEmbed weights, downloaded on first use unless cached. Indexing adds terms for search only. A citation must come from the evidence itself.
 
-### Independent evidence review
+* **Ask documents** selects passages or reads all chunks. The local reader returns a typed fact with its quotation or a reason for abstaining. It checks for conflicts within the supplied context. A top-five search can omit conflicting evidence elsewhere. Asking about the current register searches the workbook, so name the investor and verify the cell. A question cannot select a control record or write an event.
+* **Reconcile** retrieves separately for each of ten notice fields. A deterministic pass over the notice can reject a selected value if other evidence conflicts. It cannot supply a missing value outside that field's retrieved context. Full-document extraction reads the validated notice snapshot directly.
+* **Optional providers** can receive source text for extraction or a field and its reconciliation context for review when enabled in Settings. The two switches are independent. Extraction verifies the typed value against the cited source and preserves the actual source line. Method labels and warnings distinguish model output, deterministic fields and fallback.
 
-The reviewer receives one allowlisted field request containing the extracted value, its citation, and that field's reconciliation snapshot. It returns a separate finding. A `SUPPORTED` citation means the source supports the extracted value; it never means the value agrees with the fund record. Reviewer failure or insufficient evidence requires human review.
+### Controls and authority
 
-### Human decision and audit
+Financial comparisons use `Decimal`, calendar dates and a separate currency control. For example, GBP 650,000 against GBP 625,000 produces a signed variance of GBP +25,000. A reviewer can confirm that the notice really says GBP 650,000. The mismatch remains. An evidence challenge can also escalate a comparison that passed.
 
-The exception UI requires a reason before recording `APPROVED`, `REJECTED`, or `NEEDS_INVESTIGATION`. The event snapshots the relevant values, variance, reviewer result, source locator, actor, UTC timestamp, and a document-scope digest. Storage exposes append and read operations only, and SQLite triggers reject update, delete, and replacement attempts. This is local append-only audit history, not a cryptographic ledger.
+A person records a decision and a reason. Even approval leaves the original result and source evidence unchanged. The application has no payment execution path. The UI identifies the actor as a local reviewer and provides no enterprise authentication.
+
+### State and retention
+
+| Location | Contents and lifetime |
+| --- | --- |
+| Streamlit session | Source snapshots, selected row, indexes, answers and active report. The app publishes a new reconciliation only after all four processing stages succeed. |
+| Model cache | Local embedding weights. The shared model is separate from per-session document indexes. |
+| Optional `.rag_index/` | File-based indexes used by the evaluation CLI, including passage text and vectors. Keep this directory private and out of version control. |
+| SQLite | Human decisions, values, reasons, locators and fingerprints. The default path is `data/fundops.db`. Set `FUNDOPS_DB_PATH` to choose another path. |
+
+The SQLite triggers reject updates, deletes, replacements and correlated duplicate submissions. A database administrator can still change the schema. To verify the digests later, retain the originals separately. Deployment with real data would also need authenticated roles, access controls, protected evidence retention, file scanning and provider governance.
 
 ## Evaluation path
 
-`python -m app.evals --mode fixture --fail-on-regression` verifies fixture hashes and runs the same extraction, reconciliation, and reviewer implementations used by the demo. The result artifact contains its dataset digest, environment metadata, explicit supports, provider telemetry, regression-gate policy, and ranked failed cases. Isolated rule correctness injects gold extracted values to distinguish reconciliation defects from upstream extraction defects.
+`python -m app.evals --mode fixture --fail-on-regression` verifies synthetic source hashes and replays extraction, controls and review without model calls. A separate replay with labelled values isolates control correctness from upstream extraction errors. Model runs report coverage and fallback separately.
 
-Fixture mode is a deterministic regression baseline and makes no model calls. Model mode keeps grounded model-origin fields separate from deterministic fallback and fill-ins. Neither mode establishes production accuracy without a permissioned representative dataset and an appropriate statistical design.
-
-## Deployment boundary
-
-The implemented deployment is a single-user local Streamlit process with SQLite. A production system would need immutable source storage, an idempotent job queue, Postgres or another managed audit database, enterprise identity and authorization, tenant isolation, malware scanning, encryption/key management, retention controls, provider governance, monitoring, and batch/cross-document controls. Those capabilities are not represented as present in this repository.
+`python -m app.evals.rag compare --embedder fastembed --heldout` compares BM25, dense, hybrid and full context using the local application readers. It separates QA and notice extraction, keeps the frozen challenge split separate, and reports retrieval, citation, numerical, abstention and decoy outcomes. Context measurements include repeated retrievals and show the additional notice conflict check separately. These tests describe the synthetic cases only.
