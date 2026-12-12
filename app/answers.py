@@ -21,7 +21,8 @@ from app.normalization import normalize_currency_code, normalize_monetary_value
 
 _DATE = r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{1,2}\s+[a-z]+\s+\d{4}"
 _QUARTER = r"q[1-4]\s+\d{4}"
-_CALL = r"\b(?:call|drawdown)\s*(?:no\.?|number|#)?\s*:?\s*0*(\d{1,6})\b"
+_CALL = r"\b(?:call|drawdown)\s*(?:(?:no\.?|number|#)\s*:?\s*)?0*(\d{1,6})\b(?![.,]\d)"
+_DISTRIBUTION = r"\bdistribution\s*#?\s*(d?\d+)\b"
 
 
 def _key(text: str) -> str:
@@ -38,34 +39,93 @@ class _Question:
 
 
 def _named_investor(q: str) -> str:
-    """Retain a named party. A name is not evidence that this is their record."""
+    """A named party must match evidence even when there is also a call number."""
     for pattern in (
         r"\b(?:has|did) (.+?) (?:committed|commit)\b",
-        r"^(?:what(?:'s| is| was) |how much (?:is|was|of) )?(.+?)'s (?:total |remaining |unfunded )?"
-        r"(?:commitment|capital call|payment|management fee|due date|call date|nav)\b",
-        r"\b(?:for|commitment of) (?!.*\b(?:notice|call|drawdown|distribution|quarter)\b|q[1-4] )(.+)$",
+        r"^(?:what(?:'s| is| was) |when is |how much (?:is|was|of) )?(.+?)'s "
+        r"(?:total |remaining |unfunded )?(?:commitment|capital call|call amount|amount due|"
+        r"payment|management fee|due date|call date|nav)\b",
+        r"\b(?:for|commitment of|charged to|owed by|payable by|requested from) (.+)$",
     ):
         match = re.search(pattern, q)
-        if match and not match[1].endswith(" quarter") and match[1] not in {
-            "the fund", "the investor", "the limited partner", "this investor", "investor", "fund",
-            "the notice", "this notice", "the current notice", "the document"
-        }:
-            return match[1]
+        if not match:
+            continue
+        party = match[1]
+        # "When is payment for <party or call> due?" closes the predicate
+        # after the selector. Check a named party and a call independently.
+        if re.search(r"\bwhen\b.*\bpayment\b", q):
+            party = party.removesuffix(" due")
+        party = re.sub(rf" (?:on|for|under) (?:the )?(?:capital )?{_CALL}$", "", party)
+        party = re.sub(rf"^(?:the )?(?:capital )?{_CALL} for ", "", party)
+        if re.fullmatch(
+            rf"(?:the |this |current |the current )?(?:first )?(?:capital )?"
+            rf"(?:{_CALL}|{_DISTRIBUTION}|{_QUARTER}|call(?: notice)?|drawdown|notice|"
+            rf"investor|limited partner|fund|document|(?:last |previous |prior )?quarter)", party,
+        ):
+            continue
+        return party
     return ""
 
 
+# Preserve the actual subject even when the query contains multiple recognized
+# terms. A date cannot answer an amount question, or a commitment a percentage.
+_SUBJECTS = {
+    r"amount due|call amount|amount requested": {"capital_call_amount"},
+    r"commitment|committed|commit": {"commitment_amount", "unfunded"},
+    r"management fees?": {"management_fee", "fee_rate"},
+    r"payment deadline|due date|date due": {"due_date"},
+    r"call date|notice date": {"call_date"},
+    r"(?:account|bank|wire|payment) reference": {"bank_account_reference"},
+    r"currency": {"currency"},
+    r"investor name": {"investor_name"},
+    r"fund name": {"fund_name"},
+    r"nav|net asset value": {"nav", "prior_nav"},
+    r"tvpi|total value to paid.in": {"tvpi"},
+    r"irr|internal rate of return": {"irr"},
+    r"fair value|market value": {"fair_value"},
+    r"distribution": {"distribution"},
+    r"when|date": {"due_date", "call_date"},
+    r"who": {"investor_name", "fund_name"},
+    r"percent(?:age)?|rate|ratio": {"fee_rate", "irr", "tvpi"},
+}
+
+
 def _question(question: str) -> _Question | None:
-    """Resolve a single subject, preserving explicit row and period constraints."""
+    """Resolve a single subject without dropping row, party or period constraints."""
     if len(question) > 500:
         return None
     q = _key(question).strip(" ?.").replace("capital-call", "capital call")
     if not q or contains_untrusted_instruction(q):
         return None
+    subject = _subject(q)
+    if not subject:
+        return None
+    # Strip only the identifiers we will actually verify in the source.
+    remaining = q.replace(subject.entity, "", 1) if subject.entity else q
+    if subject.entry:
+        selector = _DISTRIBUTION if subject.field == "distribution" else _CALL
+        remaining = re.sub(selector, "", remaining, count=1)
+    if subject.as_of:
+        remaining = re.sub(_DATE, "", remaining, count=1)
+    if subject.quarter:
+        remaining = remaining.replace(subject.quarter, "", 1)
+    if re.search(r"\d", remaining) or ("%" in remaining and subject.field not in {"fee_rate", "irr"}):
+        return None
+    if any(re.search(rf"\b(?:{term})\b", remaining) and subject.field not in allowed
+           for term, allowed in _SUBJECTS.items()):
+        return None
+    return subject
+
+
+def _subject(q: str) -> _Question | None:
     if re.search(
         r"^(?:is|are|can|will|has|does|did|do|was|were)\b|\b(?:and|or|approval|approv(?:e|ed)|"
         r"reject(?:ed)?|authori[sz]e(?:d)?|should|calculate|sum|difference|"
         r"variance|reconcile|change|increase|decrease|forecast|next|future|expected|"
-        r"compare|match|mismatch|override|ignore|gross|projected|estimate|convert)\b|[;?]", q
+        r"compare|match|mismatch|override|ignore|gross|projected|estimate|convert|"
+        r"average|plus|minus|versus|vs|along with|as well as|after|before|why|where|"
+        r"monthly|daily|weekly|biweekly|fortnightly|semiannual|semi-annual|"
+        r"how many|how long|days until|explain|define|mean|purpose|status)\b|[;?&+]", q
     ):
         return None
     if re.search(r"\b(?:fair value|market value)\b", q):
@@ -73,8 +133,16 @@ def _question(question: str) -> _Question | None:
         return _Question("fair_value", entity=company[1]) if company else None
 
     entity = _named_investor(q)
+    call = re.search(_CALL, q)
+    first = bool(re.search(r"\bfirst\b", q))
+    if (first and call) or re.search(r"\b(?:second|third|fourth|fifth)\b", q):
+        return None
+    entry = call[1] if call else "1" if first else ""
     period = re.search(rf"\b({_QUARTER})\b", q)
     dated = re.search(rf"\b({_DATE})\b", q)
+    if entry and re.search(r"\b(?:nav|net asset value|management fees?|tvpi|irr|distribution|"
+                           r"commitment|committed|unfunded|uncalled|undrawn)\b", q):
+        return None
     if re.search(r"\b(?:nav|net asset value)\b", q):
         if period:
             return None
@@ -108,25 +176,21 @@ def _question(question: str) -> _Question | None:
     if re.search(r"\b(?:commitment|committed|commit)\b", q):
         return _Question("commitment_amount", entity=entity)
     if re.search(r"\bdistribution\b", q):
-        item = re.search(r"\bdistribution\s*#?\s*(d?\d+)\b", q)
+        item = re.search(_DISTRIBUTION, q)
         if not item or re.search(r"\b(?:date|when)\b", q):
             return None
-        return _Question("distribution", entry=item[1])
+        return _Question("distribution", entry=item[1], entity=entity)
     if re.search(r"\bcurrency\b", q):
-        return _Question("currency", entity=entity)
+        return _Question("currency", entry=entry, entity=entity)
     if re.search(r"\b(?:bank|account|payment|wire) reference\b", q):
-        return _Question("bank_account_reference", entity=entity)
+        return _Question("bank_account_reference", entry=entry, entity=entity)
     if re.search(r"\bdocument type\b", q):
-        return _Question("document_type")
+        return _Question("document_type", entry=entry, entity=entity)
     if re.search(r"\b(?:investor name|who is the (?:investor|limited partner)|investor's name)\b", q):
-        return _Question("investor_name")
+        return _Question("investor_name", entry=entry, entity=entity)
     if re.search(r"\b(?:fund name|name of the fund|fund's name|which fund)\b", q):
-        return _Question("fund_name")
+        return _Question("fund_name", entry=entry, entity=entity)
 
-    call = re.search(_CALL, q)
-    entry = call[1] if call else "1" if re.search(r"\bfirst\b", q) else ""
-    if re.search(r"\b(?:second|third|fourth|fifth)\b", q) or (not call and re.search(r"\d", q.removesuffix(entity))):
-        return None
     if re.search(r"\b(?:was|were|has|had)\b.*\bpaid\b|\b(?:settled|received)\b", q):
         return None
     if re.search(r"\b(?:due date|payment deadline|payment due|date due)\b", q) or (
@@ -154,12 +218,13 @@ class _Literal:
     cell: str | None = None
     currency: str | None = None
     percent_column: bool = False
+    offset: int | None = None
 
 
 # A subject is always bound to a local, complete literal. In particular the
 # two values in a comparative NAV sentence have separate subjects.
 _MONEY = (
-    r"\(?(?:(?-i:[A-Z]{3})\s+|[£€$]\s*)[-+]?\d(?:[\d,.]*\d)?\)?(?=[.,]?(?:\s|$))"
+    r"\(?(?:(?-i:[A-Z]{3})\s+|[£€$]\s*)?[-+]?\d(?:[\d,.]*\d)?\)?(?=[.,]?(?:\s|$))"
     r"(?!\s*(?:[\d%]|(?:[kmb]|thousand|million|billion)\b))"
 )
 _NAV = rf"\b(?:net asset value|nav)(?:\s+(?:at|as of)\s+(?P<date>{_DATE}))?\s+(?:was|is)\s+"
@@ -200,6 +265,34 @@ def _matches_label(q: _Question, label: str, value: str) -> bool:
     )
 
 
+_PROSE_INTRO = re.compile(
+    r"(?:(?:the|your|our|its)\b\s*)?(?:(?:fund|investor|partnership)'s\b\s*)?(?:annual|current)?"
+    r"|total value to paid.in(?: capital)? \("
+)
+_PROSE_END = re.compile(
+    r"\s*\Z|[ \t]*[.;](?=\s|\Z)|,?\s+(?:compared\s+(?:with|to)\b|"
+    r"(?:and|while)\s+(?:the\s+)?(?:net\s+irr|tvpi|net\s+asset\s+value|nav|"
+    r"unfunded\s+commitment|management\s+fee)\b)", re.I
+)
+
+
+def _direct_assertion(field: str, match: re.Match[str]) -> bool:
+    """Reject fragments of quotations, instructions, hypotheticals and scaled values."""
+    text = match.string
+    # A keyword inside "do not say that NAV was ..." is not a financial subject.
+    before = text[max(0, match.start() - 200):match.start()]
+    if re.search(r"\b(?:that|quote|say|pretend|assume|example|hypothetical)\s*[:,]?\s*\n\s*$", before, re.I):
+        return False
+    intro = _key(re.split(r"\n|(?<=[.!?;])\s+", before)[-1])
+    if not _PROSE_INTRO.fullmatch(intro) and not re.search(r"[\d%x×],? (?:and|while)(?: the)?$", intro):
+        return False
+    # Do not silently turn a scaled amount such as "GBP 2.5 bn" into GBP 2.5.
+    if _PROSE_END.match(text, match.end()):
+        return True
+    return field == "fee_rate" and bool(re.match(r"^\s+(?:of|on|per annum|annually)\b",
+                                                  text[match.end():match.end() + 100], re.I))
+
+
 def _page_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
     if q.entry and set(re.findall(_CALL, _key(chunk.text))) != {q.entry}:
         return
@@ -214,19 +307,23 @@ def _page_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
         parties.update(re.findall(r"\bprepared for ([^.()]+?) \((?:the )?investor\)", _key(chunk.text)))
         if parties != {q.entity} or q.field == "fair_value":
             return
+    currencies = {
+        _key(m["value"])
+        for line in lines for pattern in NOTICE_PATTERNS["currency"]
+        if (m := pattern.fullmatch(line))
+    }
     if not q.quarter:
-        currencies = {
-            _key(m["value"])
-            for line in lines for pattern in NOTICE_PATTERNS["currency"]
-            if (m := pattern.fullmatch(line))
-        }
+        cursor = 0
         for line in lines:
+            start = chunk.text.index(line, cursor)
+            cursor = start + len(line)
             label, sep, raw = line.partition(":")
             literal = raw if sep and _matches_label(q, _key(label), raw) else statement_literal(q.field, line)
             if literal is not None:
                 if len(currencies) > 1:
                     raise ValueError("Conflicting currencies")
-                yield _Literal(literal.strip(), line.strip(), currency=next(iter(currencies), None))
+                yield _Literal(literal.strip(), line.strip(), currency=next(iter(currencies), None),
+                               offset=start + len(line) - len(line.lstrip()))
     if q.field in _PROSE:
         # Layout extraction can wrap phrases onto the next line. Match across
         # whitespace without changing the quotation or the page offsets.
@@ -236,7 +333,12 @@ def _page_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
                 continue
             if q.quarter and _key(match.groupdict().get("quarter", "")) != q.quarter:
                 continue
-            yield _Literal(match["value"], match[0])
+            if not _direct_assertion(q.field, match):
+                continue
+            if len(currencies) > 1:
+                raise ValueError("Conflicting currencies")
+            yield _Literal(match["value"], match[0], currency=next(iter(currencies), None),
+                           offset=match.start())
 
 
 def _table_rows(chunk: SourceChunk) -> Iterator[tuple[list[str], list[str], list[str | None], str]]:
@@ -283,10 +385,17 @@ def _table_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
     # two-column summaries have labels down the left and no header row.
     if rows[0][0] == ["", ""]:
         first = rows[0][1]
-        if _key(first[0]) in {"call", "distribution", "company", "holding", "quarter"}:
+        investor_labels = {"investor", "investor name", "limited partner"}
+        # A minimal two-column investor schedule can otherwise produce the
+        # second column's heading as the investor name.
+        second = _key(re.sub(r"\s*\([A-Z]{3}\)$", "", first[1]))
+        investor_schedule = _key(first[0]) in investor_labels and any(
+            _matches_label(_Question(name), second, "value")
+            for name in (*NOTICE_PATTERNS, *_EXTRA_LABELS)
+        )
+        if investor_schedule or _key(first[0]) in {"call", "distribution", "company", "holding", "quarter"}:
             rows = [(first, values, cells, quote) for _, values, cells, quote in rows[1:]]
         else:
-            investor_labels = {"investor", "investor name", "limited partner"}
             pairs = [(_key(v[0]).rstrip(":"), v[1], cells[1], quote) for _, v, cells, quote in rows]
             parties = {_key(value) for label, value, _, _ in pairs if label in investor_labels}
             currencies = {_key(value) for label, value, _, _ in pairs if label == "currency"}
@@ -307,8 +416,16 @@ def _table_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
         keys = ("company", "holding") if q.field == "fair_value" else ("investor", "investor name", "limited partner")
         if q.entity and {_key(row[k]) for k in keys if k in row} != {q.entity}:
             continue
-        if q.field == "fee_rate" and not any("fee" in name for name in names):
-            continue
+        if q.field in {"fee_rate", "management_fee"}:
+            # A generic annual rate alongside a performance or origination fee
+            # is not evidence of a management charge.
+            fee_type = _key(row.get("fee type", ""))
+            if fee_type and fee_type not in {"management", "management fee"}:
+                continue
+            if not any("management fee" in name for name in names) and not (
+                "quarter" in names and "fee" in names
+            ):
+                continue
         if q.quarter and q.quarter != _key(row.get("quarter", "")):
             continue
         if q.entry:
@@ -323,7 +440,7 @@ def _table_values(q: _Question, chunk: SourceChunk) -> Iterator[_Literal]:
                     name = "distribution amount"
             if name == "fee" and "quarter" in row:
                 name = "management fee"
-            if name in {"annual rate", "annual rate (%)"} and any("fee" in col for col in names):
+            if name in {"annual rate", "annual rate (%)"} and q.field == "fee_rate":
                 name = "management fee rate"
             if not _matches_label(q, name, value):
                 continue
@@ -366,9 +483,14 @@ def _answer(q: _Question, chunk: SourceChunk, item: _Literal) -> GroundedAnswer:
             raise ValueError("Inconsistent currency")
         currency = money.currency or unit
 
-    start = chunk.char_start + chunk.text.index(item.quote) if chunk.page else None
-    if start is not None and start + len(item.quote) > chunk.char_end:
-        raise ValueError("Quotation outside page span")
+    start = None
+    if chunk.page:
+        # The same literal can occur first in a rejected or negated sentence.
+        # Preserve the matched occurrence, not the first substring on the page.
+        offset = item.offset if item.offset is not None else chunk.text.index(item.quote)
+        start = chunk.char_start + offset
+        if not chunk.text.startswith(item.quote, offset) or start + len(item.quote) > chunk.char_end:
+            raise ValueError("Quotation outside page span")
     citation = AnswerCitation(
         document_id=chunk.document_id, chunk_id=chunk.chunk_id, source=chunk.source,
         page=chunk.page, sheet=chunk.sheet, cell=item.cell, quote=item.quote,
@@ -403,7 +525,11 @@ def answer_question(question: str, chunks: Sequence[SourceChunk]) -> GroundedAns
     if len({a.value for a in answers}) > 1 or len({a.currency for a in answers if a.currency}) > 1:
         return GroundedAnswer(abstention_reason="The evidence contains conflicting values. Check the source or narrow the question.")
     result = next((a for a in answers if a.currency), answers[0])
-    requested_unit = re.search(r"\bin ([a-z]{3})$", _key(question).rstrip(" ?."))
-    if result.kind == "money" and requested_unit and result.currency != requested_unit[1].upper():
+    # Currency constraints can precede an investor name or other selector.
+    requested_units = {
+        unit.upper() for unit in re.findall(r"\bin ([a-z]{3})\b", _key(question))
+        if unit not in {"the", "its", "our", "his", "her", "all", "any", "one"}
+    }
+    if result.kind == "money" and requested_units and requested_units != {result.currency}:
         return GroundedAnswer(abstention_reason="The evidence does not state this amount in the requested currency.")
     return result
