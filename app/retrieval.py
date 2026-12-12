@@ -25,6 +25,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Union
@@ -143,6 +144,9 @@ class FastEmbedEmbedder:
             Path(__file__).resolve().parents[1] / ".cache" / "fastembed"
         )
         self._model = None
+        # A single Streamlit resource can serve more than one session. Avoid
+        # concurrent model loads and bound peak memory during local inference.
+        self._inference = threading.Lock()
 
     def _load(self):
         if self._model is None:
@@ -151,15 +155,21 @@ class FastEmbedEmbedder:
             import onnxruntime
 
             onnxruntime.disable_telemetry_events()
-            self._model = TextEmbedding(self.model_name, cache_dir=self.cache_dir, threads=4)
+            self._model = TextEmbedding(self.model_name, cache_dir=self.cache_dir, threads=2)
         return self._model
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        vectors = list(self._load().passage_embed(list(texts)))
-        return np.asarray(vectors, dtype=np.float32).reshape(len(vectors), -1)
+        if not texts:
+            return np.empty((0, 0), dtype=np.float32)
+        # Self-attention pads each batch to the longest passage. A default
+        # 256-row batch with one long notice can exhaust a small laptop.
+        with self._inference:
+            vectors = list(self._load().passage_embed(texts, batch_size=8))
+        return np.asarray(vectors, dtype=np.float32).reshape(len(texts), -1)
 
     def embed_query(self, text: str) -> np.ndarray:
-        return np.asarray(next(iter(self._load().query_embed([text]))), dtype=np.float32)
+        with self._inference:
+            return np.asarray(next(iter(self._load().query_embed([text]))), dtype=np.float32)
 
 
 def _finite_vectors(values: object) -> np.ndarray:

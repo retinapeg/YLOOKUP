@@ -193,3 +193,17 @@ def test_cache_never_supplies_altered_evidence_even_with_consistent_checksums(no
     recovered = open_pack_index([notice], provider, tmp_path)
     assert recovered.chunks == original.chunks
     assert "125.00" in recovered.search("amount", mode="bm25")[0].chunk.text
+
+
+def test_local_backend_caps_padding_while_preserving_order(monkeypatch):
+    class Model:
+        @staticmethod
+        def passage_embed(texts, *, batch_size):
+            assert 0 < batch_size <= 8
+            return ([int(text), 1.] for text in texts)
+
+    backend = FastEmbedEmbedder()
+    monkeypatch.setattr(backend, "_load", lambda: Model())
+    assert backend.embed_documents([]).shape == (0, 0)
+    vectors = backend.embed_documents([str(i) for i in range(29)])
+    np.testing.assert_array_equal(vectors[:, 0], np.arange(29))
