@@ -222,7 +222,12 @@ def normalize_monetary_value(value: object) -> NormalizedMoney:
     integer = _normalize_integer_groups(integer_text, punctuation_group)
     canonical = integer if fraction is None else f"{integer}.{fraction}"
     try:
-        amount = Decimal(canonical) * sign
+        # Decimal multiplication rounds to the ambient context, even for * 1.
+        amount = Decimal(canonical)
+        if sign < 0:
+            amount = amount.copy_negate()
+        if amount.adjusted() >= 26:
+            raise UnsupportedValueError("amount exceeds the supported control precision")
     except InvalidOperation as exc:
         raise UnsupportedValueError("invalid monetary amount") from exc
     if not amount.is_finite():
@@ -247,3 +252,12 @@ def normalize_monetary_evidence(evidence: str) -> NormalizedMoney:
     if len(candidates) != 1:
         raise AmbiguousValueError("evidence contains multiple numeric candidates")
     return normalize_monetary_value(candidates[0])
+
+
+def format_amount(amount: Decimal, *, show_cents: bool = False) -> str:
+    """Render exact amounts, including economically relevant fractional cents."""
+    integer, _, fraction = f"{amount:,f}".partition(".")
+    significant = fraction.rstrip("0")
+    if not significant and not show_cents:
+        return integer
+    return f"{integer}.{significant.ljust(2, '0')}"

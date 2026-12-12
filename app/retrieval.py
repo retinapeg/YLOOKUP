@@ -7,6 +7,8 @@ One index covers one document pack. It lives on disk in-process (no server):
     <index_dir>/embeddings.npy   float32 matrix, one row per chunk
 
 BM25 statistics are recomputed from chunk text when an index is loaded.
+Use HybridIndex.build_sparse for in-memory BM25 without a model or network.
+Only open_pack_index compares cached evidence to the original documents.
 All scoring goes through ``app.retrieval_maths`` (cosine, BM25, RRF).
 
 Embedders share one interface. ``FastEmbedEmbedder`` (local ONNX model, no key)
@@ -18,9 +20,11 @@ non-semantic stand-in for unit tests.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Union
@@ -33,7 +37,7 @@ from app.ingestion import IngestedDocument, ingest_pack
 from app.models import SourceChunk
 
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 DEFAULT_INDEX_ROOT = Path(".rag_index")
 DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
@@ -60,9 +64,30 @@ def tokenize(text: str) -> List[str]:
     return tokens
 
 
+_CALL_LABEL = re.compile(
+    r"^\s*(?:capital call(?: amount)?|amount due|call amount|drawdown amount)\s*:\s*\S",
+    re.IGNORECASE | re.MULTILINE,
+)
+_DUE_LABEL = re.compile(
+    r"^\s*(?:payment due(?: date)?|due date|payment deadline)\s*:\s*\S",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def index_text(chunk: SourceChunk) -> str:
-    """Text that is indexed for a chunk: its file name, section and body."""
-    parts = [chunk.source.rsplit(".", 1)[0].replace("_", " ")]
+    """Add search terms for labelled facts, never to the citable passage.
+
+    A glossary can repeat every word in a question. A field label followed by
+    a value is a stronger structural signal. Use the same expansion for the
+    lexical and dense indexes. An archive still competes on its original text.
+    """
+    parts = []
+    if chunk.page and not chunk.is_archived and not chunk.is_untrusted_instruction:
+        if _CALL_LABEL.search(chunk.text):
+            parts.append("Capital call notice. Investor contribution requested. Capital amount due.")
+        if _DUE_LABEL.search(chunk.text):
+            parts.append("Capital call notice. Payment deadline and due date for paying the call.")
+    parts.append(chunk.source.rsplit(".", 1)[0].replace("_", " "))
     if chunk.section and not chunk.text.startswith(chunk.section):
         parts.append(chunk.section)
     parts.append(chunk.text)
@@ -108,14 +133,14 @@ class HashingEmbedder:
 class FastEmbedEmbedder:
     """Small local embedding model (ONNX via fastembed). Downloads once, then offline.
 
-    Weights are cached in ``FASTEMBED_CACHE_PATH`` (default ``~/.cache/fastembed``).
+    Weights are cached in ``FASTEMBED_CACHE_PATH`` (default ``.cache/fastembed`` under the project root).
     """
 
     def __init__(self, model: str = DEFAULT_FASTEMBED_MODEL, cache_dir: Optional[str] = None) -> None:
         self.model_name = model
         self.name = f"fastembed:{model}"
         self.cache_dir = cache_dir or os.getenv("FASTEMBED_CACHE_PATH") or str(
-            Path.home() / ".cache" / "fastembed"
+            Path(__file__).resolve().parents[1] / ".cache" / "fastembed"
         )
         self._model = None
 
@@ -123,8 +148,10 @@ class FastEmbedEmbedder:
         if self._model is None:
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
             from fastembed import TextEmbedding
+            import onnxruntime
 
-            self._model = TextEmbedding(self.model_name, cache_dir=self.cache_dir)
+            onnxruntime.disable_telemetry_events()
+            self._model = TextEmbedding(self.model_name, cache_dir=self.cache_dir, threads=4)
         return self._model
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
@@ -133,6 +160,21 @@ class FastEmbedEmbedder:
 
     def embed_query(self, text: str) -> np.ndarray:
         return np.asarray(next(iter(self._load().query_embed([text]))), dtype=np.float32)
+
+
+def _finite_vectors(values: object) -> np.ndarray:
+    """Validate real numbers before ranking, including overflow on conversion."""
+    try:
+        raw = np.asarray(values)
+        if raw.dtype.kind not in "iuf":
+            raise ValueError
+        with np.errstate(over="ignore"):
+            vectors = raw.astype(np.float32)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("invalid embedding data") from None
+    if not np.isfinite(vectors).all():
+        raise ValueError("embedding components must be finite")
+    return vectors
 
 
 EmbeddingTransport = Callable[[Mapping[str, object]], Mapping[str, object]]
@@ -175,11 +217,25 @@ class OpenAIEmbedder:
 
     def _embed(self, texts: Sequence[str]) -> np.ndarray:
         body = self._post({"model": self.model, "input": list(texts)})
-        rows = sorted(body["data"], key=lambda item: item["index"])
-        return np.asarray([row["embedding"] for row in rows], dtype=np.float32)
+        rows = body.get("data") if isinstance(body, Mapping) else None
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            raise ValueError("incomplete embeddings response")
+        for row in rows:
+            if not isinstance(row, Mapping) or type(row.get("index")) is not int:
+                raise ValueError("invalid embedding index")
+            vector = row.get("embedding")
+            if not isinstance(vector, list) or not vector or any(type(n) not in (int, float) for n in vector):
+                raise ValueError("invalid embedding vector")
+        ordered = sorted(rows, key=lambda row: row["index"])
+        if [row["index"] for row in ordered] != list(range(len(texts))):
+            raise ValueError("incomplete embeddings response")
+        return _finite_vectors([row["embedding"] for row in ordered])
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        return self._embed(texts)
+        if not texts:
+            return np.empty((0, 0), dtype=np.float32)
+        batches = [self._embed(texts[i:i + 64]) for i in range(0, len(texts), 64)]
+        return np.concatenate(batches)
 
     def embed_query(self, text: str) -> np.ndarray:
         return self._embed([text])[0]
@@ -208,12 +264,55 @@ class RetrievedChunk:
     dense_rank: Optional[int]
 
 
+def _pack_chunks(documents: Iterable[IngestedDocument]) -> tuple[SourceChunk, ...]:
+    """Keep the first copy of identical bytes and reject ambiguous source names."""
+    chunks = []
+    names: Dict[str, str] = {}
+    originals: Dict[str, IngestedDocument] = {}
+    for document in documents:
+        if names.setdefault(document.source, document.document_id) != document.document_id:
+            raise ValueError("different documents cannot share a source name")
+        for chunk in document.chunks:
+            if (chunk.document_id, chunk.source, chunk.source_type) != (
+                document.document_id, document.source, document.source_type
+            ):
+                raise ValueError("chunk provenance must match its document")
+        previous = originals.get(document.document_id)
+        if previous is not None:
+            # A filename can mark evidence as archived. Never let input order
+            # resolve conflicting eligibility for two copies of the same bytes.
+            if len(document.chunks) != len(previous.chunks) or any(
+                current.model_copy(update={"source": previous.source}) != original
+                for current, original in zip(document.chunks, previous.chunks)
+            ):
+                raise ValueError("duplicate documents have inconsistent evidence or status")
+            continue
+        originals[document.document_id] = document
+        chunks.extend(document.chunks)
+    return tuple(chunks)
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Avoid partial cache writes by replacing each file atomically."""
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    pending = Path(temp.name)
+    try:
+        with temp:
+            temp.write(data)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 class HybridIndex:
-    def __init__(self, chunks: Sequence[SourceChunk], embeddings: np.ndarray, embedder: Embedder) -> None:
-        if len(chunks) != len(embeddings):
+    def __init__(self, chunks: Sequence[SourceChunk], embeddings: np.ndarray, embedder: Optional[Embedder]) -> None:
+        self.chunks = tuple(chunks)
+        self.embeddings = _finite_vectors(embeddings)
+        if self.embeddings.ndim != 2 or self.embeddings.shape[0] != len(self.chunks):
             raise ValueError("one embedding row is required per chunk")
-        self.chunks = list(chunks)
-        self.embeddings = np.asarray(embeddings, dtype=np.float32)
+        if self.chunks and (self.embeddings.shape[1] == 0) != (embedder is None):
+            raise ValueError("only sparse indexes may have zero embedding dimensions")
+        self.embeddings.flags.writeable = False
         self.embedder = embedder
         self._by_id = {chunk.chunk_id: chunk for chunk in self.chunks}
         if len(self._by_id) != len(self.chunks):
@@ -228,45 +327,69 @@ class HybridIndex:
     # -- construction and persistence ------------------------------------- #
 
     @classmethod
+    def build_sparse(cls, documents: Iterable[IngestedDocument]) -> "HybridIndex":
+        """BM25 only. No embedding provider is constructed or called."""
+        chunks = _pack_chunks(documents)
+        return cls(chunks, np.empty((len(chunks), 0), dtype=np.float32), None)
+
+    @classmethod
     def build(cls, documents: Iterable[IngestedDocument], embedder: Embedder) -> "HybridIndex":
-        chunks = [chunk for document in documents for chunk in document.chunks]
+        chunks = _pack_chunks(documents)
+        if not chunks:
+            return cls(chunks, np.empty((0, 0), dtype=np.float32), embedder)
         embeddings = embedder.embed_documents([index_text(chunk) for chunk in chunks])
         return cls(chunks, embeddings, embedder)
+
+    def _metadata(self) -> dict:
+        documents = sorted({(chunk.source, chunk.document_id) for chunk in self.chunks})
+        return {
+            "version": INDEX_VERSION,
+            "embedder": self.embedder.name if self.embedder is not None else None,
+            "dimension": self.embeddings.shape[1],
+            "chunk_count": len(self.chunks),
+            "documents": [{"source": source, "document_id": digest} for source, digest in documents],
+        }
 
     def save(self, directory: Union[str, Path]) -> Path:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
-        documents = sorted({(chunk.source, chunk.document_id) for chunk in self.chunks})
-        meta = {
-            "version": INDEX_VERSION,
-            "embedder": self.embedder.name,
-            "dimension": int(self.embeddings.shape[1]) if self.embeddings.ndim == 2 and len(self.chunks) else 0,
-            "chunk_count": len(self.chunks),
-            "documents": [{"source": source, "document_id": digest} for source, digest in documents],
-        }
-        with (directory / "chunks.jsonl").open("w", encoding="utf-8") as handle:
-            for chunk in self.chunks:
-                handle.write(chunk.model_dump_json() + "\n")
-        np.save(directory / "embeddings.npy", self.embeddings)
-        (directory / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        chunks = b"".join(chunk.model_dump_json().encode("utf-8") + b"\n" for chunk in self.chunks)
+        stream = io.BytesIO()
+        np.save(stream, self.embeddings, allow_pickle=False)
+        vectors = stream.getvalue()
+        meta = self._metadata()
+        meta["chunks_sha256"] = hashlib.sha256(chunks).hexdigest()
+        meta["embeddings_sha256"] = hashlib.sha256(vectors).hexdigest()
+        _replace_file(directory / "chunks.jsonl", chunks)
+        _replace_file(directory / "embeddings.npy", vectors)
+        _replace_file(directory / "meta.json", (json.dumps(meta, indent=2) + "\n").encode("utf-8"))
         return directory
 
     @classmethod
-    def load(cls, directory: Union[str, Path], embedder: Embedder) -> "HybridIndex":
+    def load(cls, directory: Union[str, Path], embedder: Optional[Embedder]) -> "HybridIndex":
+        """Check cache consistency. Use open_pack_index to verify against sources."""
         directory = Path(directory)
         meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
-        if meta.get("version") != INDEX_VERSION:
+        if not isinstance(meta, dict) or meta.get("version") != INDEX_VERSION:
             raise ValueError("index version mismatch; rebuild the index")
-        if meta.get("embedder") != embedder.name:
-            raise ValueError(
-                f"index was built with {meta.get('embedder')!r}, not {embedder.name!r}; rebuild it"
-            )
-        lines = (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
-        chunks = [SourceChunk.model_validate_json(line) for line in lines if line.strip()]
-        embeddings = np.load(directory / "embeddings.npy")
-        if len(chunks) != meta.get("chunk_count"):
-            raise ValueError("index files are inconsistent; rebuild the index")
-        return cls(chunks, embeddings, embedder)
+        expected = embedder.name if embedder is not None else None
+        if meta.get("embedder") != expected:
+            raise ValueError("index was built with a different embedder; rebuild it")
+        lines = (directory / "chunks.jsonl").read_bytes()
+        vectors = (directory / "embeddings.npy").read_bytes()
+        if (
+            hashlib.sha256(lines).hexdigest() != meta.pop("chunks_sha256", None)
+            or hashlib.sha256(vectors).hexdigest() != meta.pop("embeddings_sha256", None)
+        ):
+            raise ValueError("index file checksum mismatch; rebuild the index")
+        chunks = [SourceChunk.model_validate_json(line) for line in lines.splitlines()]
+        if not vectors.startswith(b"\x93NUMPY"):
+            raise ValueError("invalid embedding file; rebuild the index")
+        embeddings = np.load(io.BytesIO(vectors), allow_pickle=False)
+        index = cls(chunks, embeddings, embedder)
+        if index._metadata() != meta:
+            raise ValueError("index metadata mismatch; rebuild the index")
+        return index
 
     # -- search ------------------------------------------------------------ #
 
@@ -285,7 +408,13 @@ class HybridIndex:
         return self._ranked(scores, positive_only=True)
 
     def dense_ranking(self, query: str) -> List[str]:
-        query_vector = self.embedder.embed_query(query)
+        if self.embedder is None:
+            raise ValueError("a sparse index only supports BM25 search")
+        if not self.chunks or not query.strip():
+            return []
+        query_vector = _finite_vectors(self.embedder.embed_query(query))
+        if query_vector.shape != (self.embeddings.shape[1],):
+            raise ValueError("query vector dimension does not match this index")
         scores = [retrieval_maths.cosine_similarity(query_vector, row) for row in self.embeddings]
         return self._ranked(scores, positive_only=False)
 
@@ -295,6 +424,8 @@ class HybridIndex:
         """Top-k chunks for a query. ``candidates`` caps each list before fusion."""
         if mode not in RETRIEVAL_MODES:
             raise ValueError(f"mode must be one of {RETRIEVAL_MODES}")
+        if type(k) is not int or type(candidates) is not int or k < 1 or candidates < 1:
+            raise ValueError("k and candidates must be positive integers")
         bm25 = self.bm25_ranking(query)[:candidates] if mode in ("hybrid", "bm25") else []
         dense = self.dense_ranking(query)[:candidates] if mode in ("hybrid", "dense") else []
         rankings = [ranking for ranking in (bm25, dense) if ranking]
@@ -324,18 +455,25 @@ def _code_fingerprint() -> str:
 def index_directory(documents: Sequence[IngestedDocument], embedder: Embedder,
                     root: Union[str, Path] = DEFAULT_INDEX_ROOT) -> Path:
     """Cache location keyed by file names, content hashes, embedder and code version."""
-    parts = sorted(f"{d.source}\t{d.document_id}" for d in documents)
-    parts += [embedder.name, str(INDEX_VERSION), _code_fingerprint()]
-    return Path(root) / hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+    # Source order breaks ranking ties, so the cache must preserve it.
+    sources = [(d.source, d.document_id) for d in documents]
+    key = json.dumps([sources, embedder.name, INDEX_VERSION, _code_fingerprint()])
+    return Path(root) / hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
 def open_pack_index(paths: Sequence[Union[str, Path]], embedder: Embedder,
                     root: Union[str, Path] = DEFAULT_INDEX_ROOT) -> HybridIndex:
-    """Ingest a pack and load its cached index, building and saving it if absent."""
+    """Rebuild stale or corrupt caches. Fresh ingestion always defines evidence."""
     documents = ingest_pack(paths)
     directory = index_directory(documents, embedder, root)
     if (directory / "meta.json").exists():
-        return HybridIndex.load(directory, embedder)
+        try:
+            cached = HybridIndex.load(directory, embedder)
+        except (ValueError, OSError, EOFError):
+            pass  # A broken cache is a miss. Source and embedder errors still propagate.
+        else:
+            if cached.chunks == _pack_chunks(documents):
+                return cached
     index = HybridIndex.build(documents, embedder)
     index.save(directory)
     return index

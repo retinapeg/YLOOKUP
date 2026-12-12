@@ -1,8 +1,6 @@
 """Retrieval plumbing: tokenizer, embedders, on-disk index, hybrid search and the eval.
 
-Tests that score anything call app/retrieval_maths.py, so they fail with
-NotImplementedError until those three functions are implemented. Unit tests
-use the deterministic HashingEmbedder and never download a model.
+Unit tests use the deterministic HashingEmbedder and never download a model.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Acceptance tests for app/retrieval_maths.py (implemented by hand by Leo).
+"""Acceptance tests for app/retrieval_maths.py.
 
 Expected values are worked by hand in the comments.
 """

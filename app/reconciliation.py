@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Mapping
 import unicodedata
 
@@ -23,6 +23,7 @@ from .normalization import (
     NormalizationError,
     NormalizedMoney,
     UnsupportedValueError,
+    format_amount,
     normalize_currency_code,
     normalize_monetary_evidence,
     normalize_monetary_value,
@@ -136,9 +137,7 @@ def _as_date(value: object) -> date:
 
 
 def _money(value: Decimal, currency: str) -> str:
-    quantized = value.quantize(Decimal("0.01"))
-    decimals = 0 if quantized == quantized.to_integral() else 2
-    return f"{currency} {quantized:,.{decimals}f}"
+    return f"{currency} {format_amount(value)}"
 
 
 def _low_confidence_severity(
@@ -292,8 +291,13 @@ def reconcile_field(
                 **monetary_context,
             )
 
-        difference = observed_number - expected_number
-        if abs(difference) <= numeric_tolerance:
+        # Preserve every supplied decimal place, including fractional cents.
+        with localcontext() as ctx:
+            scale = min(expected_number.as_tuple().exponent, observed_number.as_tuple().exponent)
+            magnitude = max(expected_number.adjusted(), observed_number.adjusted())
+            ctx.prec = max(ctx.prec, magnitude - scale + 2)
+            difference = observed_number - expected_number
+        if difference.copy_abs() <= numeric_tolerance:
             if currency_status is ReconciliationStatus.PASS:
                 explanation = (
                     "Document numeric units match the fund record; currency "
@@ -324,9 +328,9 @@ def reconcile_field(
 
         direction = "higher" if difference > 0 else "lower"
         if currency_status in (None, ReconciliationStatus.PASS):
-            difference_description = _money(abs(difference), currency)
+            difference_description = _money(difference.copy_abs(), currency)
         else:
-            difference_description = f"{abs(difference):f} numeric units"
+            difference_description = f"{difference.copy_abs():f} numeric units"
         return ReconciliationItem(
             field=field_name,
             expected=expected_number,
@@ -554,6 +558,7 @@ def reconcile_document(
         source_document=document.source_document,
         document_type=document.document_type,
         overall_status=overall,
+        requires_source_review=document.requires_source_review,
         results=results,
         counts=counts,
     )
