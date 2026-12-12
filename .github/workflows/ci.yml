@@ -17,6 +17,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
+      - run: python -m scripts.smoke_demo
       - run: python -m app.evals --mode fixture --fail-on-regression
       # The local embedding model (~65 MB) downloads once without any key, then
       # comes from this cache; the evaluation itself makes no network calls.
@@ -24,4 +25,26 @@ jobs:
         with:
           path: .cache/fastembed
           key: fastembed-bge-small-en-v1.5
-      - run: python -m app.evals.rag retrieval --embedder fastembed
+      - run: python -m app.evals.rag retrieval --embedder fastembed --min-recall-at-5 0.90
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt playwright==1.56.0
+      - run: python -m playwright install chromium --only-shell
+      - run: python -m scripts.browser_demo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-streamlit-screens
+          path: .cache/screens/*.png
+          retention-days: 3
+          if-no-files-found: warn
