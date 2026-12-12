@@ -237,6 +237,27 @@ def _candidates_agree(
     return True
 
 
+# Only standalone series numbers in decimal or canonical Roman notation
+# (1–99). In particular, a vintage year or a legal suffix is not a series.
+_SERIES = re.compile(r"[1-9][0-9]?|(?=[ivxl])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+
+
+def _fund_series_conflict(heading: str, label: str) -> bool:
+    """Veto a missing or differing series for the same literal fund name."""
+    stem, _, series = _normalized(heading).rpartition(" ")
+    if not stem or ":" in stem or not _SERIES.fullmatch(series):
+        return False
+    name = _normalized(label)
+    if name == stem:
+        return True
+    other_stem, _, other_series = name.rpartition(" ")
+    return (
+        stem == other_stem
+        and series != other_series
+        and bool(_SERIES.fullmatch(other_series))
+    )
+
+
 def _page_description(page_numbers: Sequence[int]) -> str:
     pages = sorted(set(page_numbers))
     if len(pages) == 1:
@@ -303,6 +324,7 @@ def _extract_pages(
     case_id: str,
     method: ExtractionMethod = ExtractionMethod.DETERMINISTIC,
     inherited_warnings: Optional[Sequence[str]] = None,
+    in_source_order: bool = True,
 ) -> ExtractedDocument:
     fields: Dict[str, ExtractedField] = {}
     warnings = list(inherited_warnings or [])
@@ -317,13 +339,27 @@ def _extract_pages(
         field_name: [] for field_name in NOTICE_PATTERNS
     }
 
+    notice_headings: List[tuple[int, str]] = []
+    previous_line = ""
+    previous_page = None
     for page in pages:
+        # A running header can be its own chunk. Only the complete source
+        # establishes adjacency between chunks, never the retrieval ranking.
+        if not in_source_order or page.number != previous_page:
+            previous_line = ""
+        previous_page = page.number
         for raw_line in page.text.splitlines():
             evidence = raw_line.strip()
             if not evidence:
                 continue
+            heading, previous_line = previous_line, evidence
             if ":" not in evidence:
-                if _document_type(evidence) is not DocumentType.UNKNOWN:
+                title = _document_type(evidence)
+                if title is not DocumentType.UNKNOWN:
+                    # Only the adjacent heading of an explicit capital-call
+                    # notice can veto a label. It can never supply a name.
+                    if title is DocumentType.CAPITAL_CALL and "notice" in evidence.casefold():
+                        notice_headings.append((page.number, heading))
                     statements["document_type"].append(
                         _LabelledCandidate(
                             _parse_candidate("document_type", evidence), page.number, evidence
@@ -419,12 +455,23 @@ def _extract_pages(
                 for c in direct
             )
         )
-        if unit_conflict or not _candidates_agree(field_name, assertions):
-            candidate_pages = sorted({candidate.page for candidate in assertions})
-            locations = _page_description(candidate_pages)
+        heading_conflicts = set()
+        if field_name == "fund_name":
+            heading_conflicts = {
+                number for number, heading in notice_headings
+                if _fund_series_conflict(heading, first.parsed.value)
+            }
+        if heading_conflicts or unit_conflict or not _candidates_agree(field_name, assertions):
+            candidate_pages = {candidate.page for candidate in assertions} | heading_conflicts
+            locations = _page_description(sorted(candidate_pages))
             preposition = "across" if len(candidate_pages) > 1 else "on"
             kind = "labelled and narrative" if direct else "labelled"
             reason = f"conflicting {kind} values {preposition} {locations}"
+            if heading_conflicts:
+                reason = (
+                    "conflicting fund series in the notice heading and labelled name "
+                    f"{preposition} {locations}"
+                )
             fields[field_name] = ExtractedField(
                 value=None,
                 source=source,
@@ -1026,7 +1073,9 @@ def extract_indexed_document(
         trace[name] = [hit.chunk.chunk_id for hit in hits]
         selected = [by_id[key] for key in trace[name] if key in by_id]
         scopes[name] = selected
-        scoped = _extract_pages(selected, source=source, case_id=case_id).fields.get(name)
+        scoped = _extract_pages(
+            selected, source=source, case_id=case_id, in_source_order=False,
+        ).fields.get(name)
         whole = guard.fields.get(name)
         if whole and whole.abstention_reason:
             reason = whole.abstention_reason
@@ -1044,6 +1093,13 @@ def extract_indexed_document(
         # Only the selected evidence is eligible for the visible field citation.
         if scoped is not None and scoped.abstention_reason:
             fields[name] = _bind_chunk(scoped, selected)
+        elif (
+            name == "fund_name" and whole and whole.abstention_reason and scoped
+            and (whole.page, whole.evidence) == (scoped.page, scoped.evidence)
+        ):
+            # Keep the selected label's exact location even when the contested
+            # heading was only visible to the whole-document veto.
+            fields[name] = _bind_chunk(whole, selected)
         else:
             fields[name] = ExtractedField(
                 source=source,

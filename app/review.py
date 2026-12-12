@@ -28,6 +28,7 @@ from pydantic import Field, field_validator, model_validator
 
 from .extraction import LLMTransport
 from .ingestion import contains_untrusted_instruction
+from .normalization import normalize_monetary_value
 from .models import (
     DifferenceValue,
     DomainModel,
@@ -294,18 +295,19 @@ _FIELD_ALIASES: Dict[str, Sequence[str]] = {
 _MISSING_MARKER = re.compile(
     r"\b(?:n\s*/?\s*a|not\s+applicable|not\s+provided|none)\b", re.I
 )
+# Locate an entire monetary literal before interpreting any separators. A
+# partial match on the last two digits of 625.000,00 would fabricate a zero.
 _MONEY_PATTERN = re.compile(
-    r"(?<![\w.])"
-    r"(?:(?:GBP|USD|EUR|£|\$|€)\s*)?"
-    r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"
-    # Permit sentence punctuation, but forbid stopping before a numeric comma
-    # group or decimal suffix (which would turn 125,000. into 125).
-    r"(?!\w|[.,]\d)",
+    r"(?<![\w.,'’])"
+    r"(?:\(\s*)?(?:[-+]\s*)?(?:(?:GBP|USD|EUR|£|\$|€)\s*)?(?:[-+]\s*)?"
+    r"\d+(?:(?:[.,'’]+| )\d+)*"
+    r"(?:\s*(?:GBP|USD|EUR|£|\$|€))?(?:\s*\))?"
+    r"(?!\w|[.,'’]+\d)",
     re.I,
 )
 _CURRENCY_PATTERN = re.compile(r"\b(?:GBP|USD|EUR)\b|[£$€]", re.I)
 _PERCENT_PATTERN = re.compile(
-    r"(?<!\w)[-+]?\d+(?:\.\d+)?\s*(?:%|\bpercent\b|\bper\s+cent\b)",
+    r"(?<![\w.,'’])[-+]?\d+(?:[.,'’]\d+)*\s*(?:%|\bpercent\b|\bper\s+cent\b)",
     re.I,
 )
 _COMPETING_AMOUNT_CUE = re.compile(
@@ -361,16 +363,6 @@ def _normalize_reference(value: object) -> str:
     return "".join(character for character in _normalize_text(value) if character.isalnum())
 
 
-def _parse_amount(raw: object) -> Decimal:
-    match = _MONEY_PATTERN.search(str(raw))
-    if match is None:
-        raise InvalidOperation("no monetary value found")
-    cleaned = match.group(0).strip().replace(",", "")
-    for token in ("GBP", "USD", "EUR", "£", "$", "€"):
-        cleaned = re.sub(re.escape(token), "", cleaned, flags=re.I)
-    return Decimal(cleaned.strip())
-
-
 def _parse_date(raw: object) -> date:
     if isinstance(raw, datetime):
         return raw.date()
@@ -409,7 +401,8 @@ def _normal_value(field: str, value: FieldValue) -> object:
         return None
     if field in _MONEY_FIELDS:
         try:
-            return _parse_amount(value)
+            # Compare the complete typed amount, including fractional cents.
+            return normalize_monetary_value(value).amount
         except (InvalidOperation, ValueError):
             return ("invalid-money", _normalize_text(value))
     if field in _DATE_FIELDS:
@@ -470,8 +463,9 @@ def _unique_values(field: str, values: Sequence[FieldValue]) -> List[FieldValue]
 
 def _money_candidates(fragments: Sequence[str]) -> List[FieldValue]:
     values: List[FieldValue] = []
+    currencies: set[str] = set()
     for fragment in fragments:
-        candidate_text = fragment
+        candidate_text = unicodedata.normalize("NFKC", fragment).replace("−", "-")
         for date_pattern in _DATE_PATTERNS:
             candidate_text = date_pattern.sub(
                 lambda match: " " * len(match.group(0)), candidate_text
@@ -491,11 +485,19 @@ def _money_candidates(fragments: Sequence[str]) -> List[FieldValue]:
                     previous = match
                     continue
             try:
-                values.append(_parse_amount(match.group(0)))
+                # Identify evidence independently of extraction. Only the
+                # isolated literal goes through the shared monetary rules.
+                money = normalize_monetary_value(match.group(0))
+                if money.currency:
+                    currencies.add(money.currency)
+                values.append(money.amount)
             except (InvalidOperation, ValueError):
-                pass
+                # An invalid competing literal cannot be discarded to support
+                # an otherwise plausible value.
+                return []
             previous = match
-    return values
+    # Equal numeric values in competing currencies are not one assertion.
+    return values if len(currencies) <= 1 else []
 
 
 def _date_candidates(fragments: Sequence[str]) -> List[FieldValue]:
