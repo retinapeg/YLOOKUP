@@ -238,7 +238,7 @@ def normalize_monetary_value(value: object) -> NormalizedMoney:
 def normalize_monetary_evidence(evidence: str) -> NormalizedMoney:
     """Normalize the single monetary literal cited by a provenance snippet."""
 
-    text = unicodedata.normalize("NFKC", evidence).strip()
+    text = unicodedata.normalize("NFKC", evidence).replace("\u2212", "-").strip()
     candidate_region = text.split(":", 1)[1].strip() if ":" in text else text
     if "%" in candidate_region:
         raise UnsupportedValueError("percentage evidence is not a monetary amount")

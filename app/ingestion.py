@@ -709,7 +709,13 @@ def _chunk_sheets(
             if header is None:
                 # Status in a two-column key/value summary applies to the
                 # entire block. With a table header, it applies per row.
-                archived_block |= any(is_archived_page(": ".join(cells)) for _, cells in rows)
+                for _, cells in rows:
+                    context = ": ".join(cells)
+                    archived_block |= is_archived_page(context)
+                    # A note can prescribe an answer on a different row. Keep
+                    # formula and cell errors local, but quarantine directions
+                    # across the whole key/value summary, even across chunks.
+                    suspicious_block |= contains_untrusted_instruction(context)
             status_cols = [
                 i for i, name in enumerate(header[1] if header else ())
                 if re.search(r"(?:^|[\s_])status$", name, re.IGNORECASE)

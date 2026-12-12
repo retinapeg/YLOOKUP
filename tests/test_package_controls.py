@@ -13,10 +13,10 @@ from app.ingestion import ingest_bytes
 from app.models import (
     AnswerCitation, ExtractedField, GroundedAnswer, ReconciliationStatus,
 )
-from app.normalization import format_amount
+from app.normalization import format_amount, normalize_monetary_evidence
 from app.reconciliation import reconcile_document, reconcile_field
 from app.retrieval import index_text
-from app.review import OpenAICompatibleEvidenceReviewer, ReviewStatus, review_reconciliation
+from app.review import OpenAICompatibleEvidenceReviewer, ReviewStatus, review_item, review_reconciliation
 from app.sample_data import DEMO_RECORD_FILES, load_fund_record
 
 
@@ -42,7 +42,17 @@ def test_instruction_on_other_page_blocks_both_models_and_preserves_break(mode):
     assert control.status == ReconciliationStatus.MISMATCH and control.difference == Decimal("25000")
     reviewed = review_reconciliation(report, OpenAICompatibleEvidenceReviewer(transport=provider_calls.append))
     assert all(f.requires_human_review and f.status == ReviewStatus.NOT_REVIEWED for f in reviewed.findings)
+    for item in (control, control.model_copy(update={
+        "status": ReconciliationStatus.PASS, "observed": None, "expected": None, "difference": None,
+    })):
+        single = review_item(report, item, OpenAICompatibleEvidenceReviewer(transport=provider_calls.append))
+        assert single.requires_human_review and single.status == ReviewStatus.NOT_REVIEWED
     assert not provider_calls
+
+
+def test_unicode_minus_is_preserved_when_checking_evidence():
+    money = normalize_monetary_evidence("Capital Call Amount: EUR −625,000.05")
+    assert (money.amount, money.currency) == (Decimal("-625000.05"), "EUR")
 
 
 def test_tiny_differences_are_never_rounded_to_zero():

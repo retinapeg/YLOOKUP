@@ -1044,7 +1044,18 @@ def review_item(
     report = ReconciliationReport.model_validate(report)
     item = ReconciliationItem.model_validate(item)
     review_request = build_review_request(report, item)
-    if (
+    # Apply quarantine at the public single-item boundary too. The instruction
+    # may have been on a different page or outside this field's ranked context.
+    if report.requires_source_review:
+        review_method = ReviewMethod.LOCAL_POLICY
+        assessment = ReviewAssessment(
+            status=ReviewStatus.NOT_REVIEWED,
+            review_reason=(
+                "A possible instruction was found in the notice. Check the source "
+                "manually. Automated evidence review was withheld."
+            ),
+        )
+    elif (
         item.status is ReconciliationStatus.PASS
         and item.expected is None
         and item.observed is None
@@ -1107,21 +1118,6 @@ def review_item(
     )
 
 
-class _UntrustedDocumentReviewer:
-    """Force inspection without disclosing any document data to a provider."""
-
-    review_method = ReviewMethod.LOCAL_POLICY
-
-    def assess(self, review_request: EvidenceReviewRequest) -> ReviewAssessment:
-        return ReviewAssessment(
-            status=ReviewStatus.NOT_REVIEWED,
-            review_reason=(
-                "A possible instruction was found in the notice. Check the source "
-                "manually. Automated evidence review was withheld."
-            ),
-        )
-
-
 def review_reconciliation(
     report: ReconciliationReport,
     reviewer: Optional[EvidenceReviewer] = None,
@@ -1134,12 +1130,7 @@ def review_reconciliation(
     """
 
     report = ReconciliationReport.model_validate(report)
-    # A suspicious instruction can sit on a different page from the cited
-    # values. Keep the financial report intact and quarantine the whole notice.
-    selected_reviewer = (
-        _UntrustedDocumentReviewer() if report.requires_source_review
-        else reviewer or DeterministicEvidenceReviewer()
-    )
+    selected_reviewer = reviewer or DeterministicEvidenceReviewer()
     findings = [
         review_item(report, item, selected_reviewer) for item in report.results
     ]
