@@ -186,3 +186,21 @@ def test_amended_terms_need_affirmative_evidence_in_the_same_source(qualifier):
         assert result.value.isoformat() == "2031-02-18" and result.citation.page == 1
         _refuses(_ask(query, "Superseded\n" + revised))
         _refuses(_ask(query.replace("after", "before").replace("following", "before"), revised))
+
+
+@pytest.mark.parametrize("qualifier", ["amended", "revised"])
+def test_a_revised_term_is_a_constraint_even_before_the_subject(qualifier):
+    original = "Capital Call Notice\nCall number: 13\nDue Date: 2032-01-17"
+    revision = "Amended " + original.replace("01-17", "01-28")
+    query = f"When is the {qualifier} drawdown 13 due?"
+    _refuses(_ask(query, original))
+    _refuses(_ask(query, "Draft discussion about an amendment.\n" + original))
+    _refuses(_ask(query.replace("13", "14"), revision))
+    _refuses(_ask(query.replace(qualifier, "original"), revision))
+    _refuses(_ask(query.replace(qualifier, "superseded"), revision))
+    result = answer_question(query, [
+        *ingest_bytes("initial.txt", original.encode()).chunks,
+        *ingest_bytes("changed.txt", revision.encode()).chunks,
+    ])
+    assert result.value.isoformat() == "2032-01-28"
+    assert result.citation.source == "changed.txt"

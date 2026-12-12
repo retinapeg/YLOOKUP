@@ -103,8 +103,17 @@ def _question(question: str) -> _Question | None:
     clean = re.sub(
         r" (?:after|following) (?:the )?(?:amendment|revision)$", "", q,
     )
+    # Accept an adjective on the requested term, never inside a party name.
+    clean = re.sub(
+        r"^((?:what(?:'s| is| was)|when (?:is|was)|how much (?:is|was)) (?:the )?)"
+        r"(?:amended|revised) (?=(?:capital call|drawdown|payment|due date|amount due|call date)\b)",
+        r"\1", clean,
+    )
     revised = clean != q
-    if re.search(r"\b(?:amendment|revision|amended|revised)\b", clean):
+    if re.search(
+        r"\b(?:amendment|revision|amended|revised|unamended|original|draft|withdrawn|"
+        r"superseded|archived|unrevised)\b", clean,
+    ):
         return None
     q = clean
     subject = _subject(q)
