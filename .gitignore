@@ -9,3 +9,7 @@ data/*.db
 data/*.db-*
 eval_results.json
 .rag_index/
+.cache/
+rag-retrieval.json
+rag-comparison.json
+.venv-*/
