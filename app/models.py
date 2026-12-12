@@ -145,6 +145,7 @@ class ExtractedDocument(DomainModel):
 
     case_id: str = Field(min_length=1)
     source_document: str = Field(min_length=1)
+    source_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     document_type: DocumentType = DocumentType.UNKNOWN
     fields: Dict[str, ExtractedField] = Field(default_factory=dict)
     extraction_method: ExtractionMethod = ExtractionMethod.DETERMINISTIC
@@ -160,6 +161,35 @@ class ExtractedDocument(DomainModel):
         if field_name == "document_type":
             return self.document_type.value
         return None
+
+
+class SupportingEvidence(DomainModel):
+    """A second file selected by a person, never part of the model prompt."""
+
+    role: Literal["notice", "receipt"]
+    primary_source: str = Field(min_length=1)
+    primary_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source: str = Field(min_length=1)
+    document_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    primary_notice_id: Optional[ExtractedField] = None
+    fields: Dict[str, ExtractedField] = Field(default_factory=dict)
+    requires_source_review: bool = False
+
+    @model_validator(mode="after")
+    def require_source_bindings(self) -> "SupportingEvidence":
+        allowed = ({"document_id"} if self.role == "notice" else
+                   {"payment_amount", "investor_name", "bank_account_reference", "receipt_id"})
+        if not self.fields.keys() <= allowed:
+            raise ValueError("unrecognized field on supporting document")
+        sources = [(v, self.source, self.document_id) for v in self.fields.values()]
+        if self.primary_notice_id:
+            sources.append((self.primary_notice_id, self.primary_source, self.primary_sha256))
+        for value, source, digest in sources:
+            if (value.source != source or value.document_id != digest or not value.page
+                    or not value.chunk_id or not value.evidence or value.char_start is None
+                    or value.method is not ExtractionMethod.DETERMINISTIC):
+                raise ValueError("supporting evidence needs a bound local observation")
+        return self
 
 
 class ReconciliationItem(DomainModel):

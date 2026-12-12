@@ -41,6 +41,10 @@ from .models import (
 )
 
 
+_SUPPORTING_FIELDS = frozenset({"payment_amount", "document_id"})
+_SERIALIZED_AMOUNT = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+
+
 class ReviewStatus(str, Enum):
     """Outcome of checking an extracted value against its cited evidence."""
 
@@ -129,6 +133,13 @@ class EvidenceReviewRequest(DomainModel):
     source_evidence: Optional[str] = None
     provenance: ReviewProvenance
     reconciliation: ReconciliationSnapshot
+    # Local context only. Neither field crosses the provider boundary.
+    requires_source_review: bool = False
+    observed_currency: Optional[str] = None
+
+    @property
+    def local_only(self) -> bool:
+        return self.requires_source_review or self.field in _SUPPORTING_FIELDS
 
     def model_payload(self) -> Dict[str, Any]:
         """Return the strict data-minimized payload permitted for model mode.
@@ -138,6 +149,8 @@ class EvidenceReviewRequest(DomainModel):
         supplied citation for this one field.
         """
 
+        if self.local_only:
+            raise ValueError("Supporting or quarantined evidence is local only")
         return {
             "field": self.field,
             "extracted_value": _json_value(self.extracted_value),
@@ -263,7 +276,7 @@ class EvidenceReviewer(Protocol):
 
 
 _MONEY_FIELDS = frozenset(
-    {"commitment_amount", "capital_call_amount", "management_fee"}
+    {"commitment_amount", "capital_call_amount", "management_fee", "payment_amount"}
 )
 _DATE_FIELDS = frozenset({"call_date", "due_date"})
 _FIELD_ALIASES: Dict[str, Sequence[str]] = {
@@ -401,7 +414,10 @@ def _normal_value(field: str, value: FieldValue) -> object:
         return None
     if field in _MONEY_FIELDS:
         try:
-            # Compare the complete typed amount, including fractional cents.
+            # A serialized control amount is Decimal text. Its dot always
+            # denotes a decimal point, even when there are three places.
+            if field == "payment_amount" and isinstance(value, str) and _SERIALIZED_AMOUNT.fullmatch(value):
+                return Decimal(value)
             return normalize_monetary_value(value).amount
         except (InvalidOperation, ValueError):
             return ("invalid-money", _normalize_text(value))
@@ -416,6 +432,9 @@ def _normal_value(field: str, value: FieldValue) -> object:
         return symbols.get(raw, raw.upper())
     if field == "document_type":
         return _normalize_document_type(value)
+    if field == "document_id":
+        # Every character is significant in the cited notice ID.
+        return value
     if field == "bank_account_reference":
         return _normalize_reference(value)
     return _normalize_text(value)
@@ -554,6 +573,44 @@ def _text_candidates(fragments: Sequence[str]) -> List[FieldValue]:
     return values
 
 
+def _supporting_candidates(request: EvidenceReviewRequest, evidence: str) -> _CandidateSet:
+    """Check a complete labelled line from the selected local attachment."""
+    unavailable = _CandidateSet([], False)
+    origin = request.provenance
+    if (origin.page is None or origin.abstention_reason
+            or origin.extraction_method is not ExtractionMethod.DETERMINISTIC
+            or request.extracted_value is None or len(evidence.splitlines()) != 1):
+        return unavailable
+
+    label, _, raw = evidence.partition(":")
+    label = " ".join(label.split()).casefold()
+    literal = raw.strip()
+    if request.field == "document_id":
+        if (label != "notice id" or not isinstance(request.extracted_value, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", literal)
+                or literal.casefold() in {"n/a", "na", "none", "null", "unknown"}):
+            return unavailable
+        return _CandidateSet([literal], True)
+
+    value = request.extracted_value
+    if not isinstance(value, Decimal) and not (
+        isinstance(value, str) and _SERIALIZED_AMOUNT.fullmatch(value)
+    ):
+        return unavailable
+    if label not in {"receipt amount", "payment receipt amount"}:
+        return unavailable
+    literal = unicodedata.normalize("NFKC", literal)
+    try:
+        money = normalize_monetary_value(literal)
+    except (InvalidOperation, ValueError):
+        return unavailable
+    if (money.amount.is_signed() or money.currency not in {"GBP", "USD", "EUR"}
+            or len(re.findall(r"[A-Za-z]{3}|[£$€]", literal)) != 1
+            or (request.observed_currency and request.observed_currency != money.currency)):
+        return unavailable
+    return _CandidateSet([money.amount], True)
+
+
 def _evidence_candidates(field: str, evidence: str) -> _CandidateSet:
     labelled = _labelled_fragments(field, evidence)
     fragments = labelled or [evidence]
@@ -631,6 +688,16 @@ def _field_evidence_has_negation(field: str, evidence: str) -> bool:
     )
 
 
+def _quarantined_assessment() -> ReviewAssessment:
+    return ReviewAssessment(
+        status=ReviewStatus.NOT_REVIEWED,
+        review_reason=(
+            "A possible instruction was found in the source. Check the source "
+            "manually. Automated evidence review was withheld."
+        ),
+    )
+
+
 class DeterministicEvidenceReviewer:
     """Offline fixture that independently re-parses the supplied evidence.
 
@@ -642,6 +709,8 @@ class DeterministicEvidenceReviewer:
     review_method = ReviewMethod.DETERMINISTIC_FIXTURE
 
     def assess(self, review_request: EvidenceReviewRequest) -> ReviewAssessment:
+        if review_request.requires_source_review:
+            return _quarantined_assessment()
         evidence = (review_request.source_evidence or "").strip()
         if not evidence:
             return ReviewAssessment(
@@ -649,7 +718,11 @@ class DeterministicEvidenceReviewer:
                 review_reason="No source evidence was supplied for this extracted field.",
             )
 
-        candidates = _evidence_candidates(review_request.field, evidence)
+        candidates = (
+            _supporting_candidates(review_request, evidence)
+            if review_request.field in _SUPPORTING_FIELDS
+            else _evidence_candidates(review_request.field, evidence)
+        )
         if not candidates.relevant:
             return ReviewAssessment(
                 status=ReviewStatus.INSUFFICIENT_EVIDENCE,
@@ -858,6 +931,9 @@ class OpenAICompatibleEvidenceReviewer:
         return decoded
 
     def assess(self, review_request: EvidenceReviewRequest) -> ReviewAssessment:
+        # Also protect direct callers that bypass review_item.
+        if review_request.local_only:
+            return DeterministicEvidenceReviewer().assess(review_request)
         if not (review_request.source_evidence or "").strip():
             return ReviewAssessment(
                 status=ReviewStatus.INSUFFICIENT_EVIDENCE,
@@ -1001,12 +1077,19 @@ def build_review_request(
     item = ReconciliationItem.model_validate(item)
     provenance = item.provenance
     source = provenance.source if provenance is not None else report.source_document
+    evidence = provenance.evidence if provenance is not None else None
+    quarantine = report.requires_source_review or (
+        item.field in _SUPPORTING_FIELDS
+        and (contains_untrusted_instruction(source) or contains_untrusted_instruction(evidence or ""))
+    )
     return EvidenceReviewRequest(
         case_id=report.case_id,
         source_document=report.source_document,
         field=item.field,
         extracted_value=item.observed,
-        source_evidence=provenance.evidence if provenance is not None else None,
+        source_evidence=evidence,
+        requires_source_review=quarantine,
+        observed_currency=item.observed_currency,
         provenance=ReviewProvenance(
             source=source,
             source_type=provenance.source_type if provenance is not None else None,
@@ -1048,17 +1131,12 @@ def review_item(
     review_request = build_review_request(report, item)
     # Apply quarantine at the public single-item boundary too. The instruction
     # may have been on a different page or outside this field's ranked context.
-    if report.requires_source_review:
+    if review_request.requires_source_review:
         review_method = ReviewMethod.LOCAL_POLICY
-        assessment = ReviewAssessment(
-            status=ReviewStatus.NOT_REVIEWED,
-            review_reason=(
-                "A possible instruction was found in the notice. Check the source "
-                "manually. Automated evidence review was withheld."
-            ),
-        )
+        assessment = _quarantined_assessment()
     elif (
-        item.status is ReconciliationStatus.PASS
+        item.field not in _SUPPORTING_FIELDS
+        and item.status is ReconciliationStatus.PASS
         and item.expected is None
         and item.observed is None
     ):
@@ -1074,6 +1152,10 @@ def review_item(
             ),
         )
     else:
+        # An optional reviewer may assess primary fields only. Never hand an
+        # attachment to a custom provider, even for a single-item request.
+        if review_request.local_only:
+            reviewer = DeterministicEvidenceReviewer()
         try:
             review_method = ReviewMethod(reviewer.review_method)
             assessment = reviewer.assess(review_request)

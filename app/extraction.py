@@ -8,11 +8,13 @@ valid structured response are unavailable.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -27,11 +29,13 @@ from .models import (
     ExtractionMethod,
     FieldValue,
     SourceChunk,
+    SupportingEvidence,
 )
 from .normalization import (
     NormalizationError,
     UnsupportedValueError,
     normalize_currency_code,
+    normalize_monetary_evidence,
     normalize_monetary_value,
 )
 from .retrieval import RETRIEVAL_MODES, HybridIndex
@@ -648,6 +652,8 @@ class DeterministicExtractor:
             method=method,
             inherited_warnings=_merge_warnings(warnings, trust_warnings),
         )
+        if content is not None:
+            document.source_sha256 = hashlib.sha256(content).hexdigest()
         return document, active, evidence_source
 
     def extract(
@@ -1015,6 +1021,108 @@ def _bind_chunk(field: ExtractedField, pages: Sequence[TextPage]) -> ExtractedFi
     raise ValueError("field evidence does not belong to a selected source chunk")
 
 
+_SUPPORTING_LABELS = {
+    "notice": {"notice id": "document_id"},
+    "receipt": {
+        "receipt id": "receipt_id",
+        "investor name": "investor_name",
+        "payment reference": "bank_account_reference",
+        "receipt amount": "payment_amount",
+        "payment receipt amount": "payment_amount",
+    },
+}
+_RECEIPT_TITLE = re.compile(r"payment receipt(?:\s*[-–—]\s*control copy)?")
+
+
+def _supporting_literal(name: str, raw: str, quote: str) -> tuple[FieldValue, str | None]:
+    if name == "payment_amount":
+        money = normalize_monetary_value(raw)
+        units = re.findall(r"[a-zA-Z]{3}|[£$€]", unicodedata.normalize("NFKC", raw))
+        if (len(units) != 1 or money.currency not in {"GBP", "USD", "EUR"}
+                or money.amount.is_signed() or normalize_monetary_evidence(quote) != money):
+            raise UnsupportedValueError("expected a single non-negative denominated receipt amount")
+        return money.amount, money.currency
+
+    if _normalized(raw) in {"", "n/a", "na", "none", "null", "unknown", "not available"}:
+        raise UnsupportedValueError("missing supporting identifier or investor name")
+    if name == "investor_name":
+        if (not raw.isprintable() or not any(c.isalpha() for c in raw)
+                or ":" in raw or raw.startswith(("=", "@", "+", "-"))):
+            raise UnsupportedValueError("invalid investor name")
+    elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", raw):
+        raise UnsupportedValueError("invalid supporting identifier or reference")
+    return raw, None
+
+
+def extract_supporting_fields(
+    document: ingestion.IngestedDocument, *, role: str
+) -> dict[str, ExtractedField]:
+    """Read a complete, human-selected comparison file without model inference.
+
+    Superseded notices can identify duplicate IDs only. A receipt must stand
+    on its own, with one currency shared by all amounts and currency labels.
+    Any missing, malformed or conflicting observation invalidates the set.
+    """
+    labels = _SUPPORTING_LABELS.get(role)
+    if not labels or document.source_type not in {"txt", "pdf"}:
+        return {}
+    fields: dict[str, ExtractedField] = {}
+    currencies: set[str] = set()
+    receipt_title = False
+    for chunk in document.chunks:
+        if (chunk.document_id != document.document_id or chunk.source != document.source
+                or chunk.source_type != document.source_type or chunk.page is None
+                or chunk.is_untrusted_instruction or (role == "receipt" and chunk.is_archived)):
+            return {}
+        for line in chunk.text.splitlines():
+            quote = line.strip()
+            label, sep, literal = quote.partition(":")
+            key = _normalized(label)
+            if not sep and _RECEIPT_TITLE.fullmatch(key):
+                if role != "receipt" or receipt_title:
+                    return {}
+                receipt_title = True
+                continue
+            if role == "receipt":
+                if not sep and key.endswith("capital call notice"):
+                    return {}
+                if key in {"receipt status", "payment receipt status"} and ingestion.is_archived_page(literal):
+                    return {}
+            try:
+                if role == "receipt" and re.fullmatch(r"(?:.+ )?currency(?: code)?", key):
+                    currencies.add(normalize_currency_code(literal))
+                    continue
+                name = labels.get(key)
+                if name is None:
+                    # A second malformed label cannot silently disappear behind
+                    # a well-formed first observation.
+                    if key.startswith(tuple(labels)) or (
+                        role == "receipt" and re.match(r"(?:(?:payment|receipt) )?currency\b", key)
+                    ):
+                        return {}
+                    continue
+                if role == "receipt" and not receipt_title:
+                    return {}
+                value, currency = _supporting_literal(name, literal.strip(), quote)
+            except NormalizationError:
+                return {}
+            if currency:
+                currencies.add(currency)
+            if name in fields:
+                if fields[name].value != value:
+                    return {}
+                continue
+            field = ExtractedField(
+                value=value, source=chunk.source, source_type=_source_type(chunk.source),
+                page=chunk.page, evidence=quote, confidence=0.99,
+                method=ExtractionMethod.DETERMINISTIC, extractor=_DETERMINISTIC_EXTRACTOR,
+            )
+            fields[name] = _bind_chunk(field, [TextPage(chunk.page, chunk.text, chunk)])
+    if fields.keys() != set(labels.values()) or len(currencies) > 1:
+        return {}
+    return fields
+
+
 # Reuse the per-field queries from the ingestion branch. The document type
 # supplies context that distinguishes notice fields from glossary definitions.
 FIELD_QUERIES = {
@@ -1029,6 +1137,41 @@ FIELD_QUERIES = {
     "management_fee": "Capital call notice: management fee",
     "document_type": "Capital call notice: document type",
 }
+
+
+# Do not create a spurious exception for an optional field absent from
+# both sources. An unparsed mention, missing retrieval hit or conflict still
+# requires a human, even if the register also leaves that field blank.
+_OPTIONAL_CUES = {
+    "management_fee": re.compile(r"\b(?:fees?|charges?|remuneration)\b", re.I),
+    "bank_account_reference": re.compile(r"\b(?:reference|ref|iban|swift)\b", re.I),
+}
+
+
+def extract_supporting_document(
+    primary: ingestion.IngestedDocument, related: ingestion.IngestedDocument, *, role: str,
+) -> SupportingEvidence:
+    """Bind a locally checked supporting file to one immutable primary notice."""
+    if role not in {"receipt", "notice"}:
+        raise ValueError("choose a receipt or another notice")
+    suspicious = False
+    for document in (primary, related):
+        if document.source_type not in {"txt", "pdf"}:
+            raise ValueError("supporting checks require PDF or TXT")
+        suspicious |= ingestion.contains_untrusted_instruction(document.source)
+        for chunk in document.chunks:
+            if (chunk.document_id != document.document_id or chunk.source != document.source
+                    or not chunk.page):
+                raise ValueError("a source chunk belongs to another document")
+            suspicious |= chunk.is_untrusted_instruction or ingestion.contains_untrusted_instruction(chunk.text)
+    first = extract_supporting_fields(primary, role="notice") if role == "notice" else {}
+    return SupportingEvidence(
+        role=role, primary_source=primary.source, primary_sha256=primary.document_id,
+        source=related.source, document_id=related.document_id,
+        primary_notice_id=first.get("document_id"),
+        fields=extract_supporting_fields(related, role=role),
+        requires_source_review=suspicious,
+    )
 
 
 def extract_indexed_document(
@@ -1058,6 +1201,7 @@ def extract_indexed_document(
         TextPage(chunk.page, chunk.text, chunk) for chunk in index.chunks
     ], source)
     guard = _extract_pages(pages, source=source, case_id=case_id, inherited_warnings=warnings)
+    guard.source_sha256 = document_id
     if mode == "full":
         full = guard.model_copy(update={
             "fields": {name: _bind_chunk(field, pages) for name, field in guard.fields.items()},
@@ -1085,6 +1229,12 @@ def extract_indexed_document(
               and _labelled_currency(whole) != _labelled_currency(scoped)):
             reason = "The retrieved amount lacks consistent currency evidence."
         elif scoped is None:
+            cue = _OPTIONAL_CUES.get(name)
+            if cue and pages and not any(cue.search(page.text) for page in pages):
+                # Preserve ranked IDs for inspection. As with full-document
+                # intake an actually absent optional field has no observation.
+                scopes[name] = []
+                continue
             reason = _NO_RETRIEVED_LABEL
         else:
             fields[name] = _bind_chunk(scoped, selected)
@@ -1114,6 +1264,7 @@ def extract_indexed_document(
     result = ExtractedDocument(
         case_id=case_id,
         source_document=source,
+        source_sha256=document_id,
         document_type=_document_type(fields["document_type"].value),
         fields=fields,
         warnings=warnings,
@@ -1157,6 +1308,8 @@ __all__ = [
     "OpenAICompatibleExtractor",
     "extract_document",
     "extract_indexed_document",
+    "extract_supporting_document",
+    "extract_supporting_fields",
     "extract_text",
     "parse_date",
     "statement_literal",

@@ -20,14 +20,14 @@ from app.evals import EvaluationConfig, run_evaluation
 from app.ask import AnswerResult, answer_text, ask, local_index
 from app.extraction import (
     OpenAICompatibleExtractor, extract_document,
-    extract_indexed_document,
+    extract_indexed_document, extract_supporting_document,
 )
 from app.ingestion import IngestedDocument, ingest_bytes, ingest_validated
 from app.normalization import format_amount
 from app.register import RegisterRow, parse_register
 from app.retrieval import FastEmbedEmbedder, HybridIndex
 from app.file_handling import validate_upload
-from app.models import AuditEvent, ReviewDecision
+from app.models import AuditEvent, ReviewDecision, SupportingEvidence
 from app.observability import new_request_id, observe_workflow_stage
 from app.reconciliation import reconcile_document
 from app.review import OpenAICompatibleEvidenceReviewer, review_reconciliation
@@ -42,8 +42,12 @@ from app.storage import AuditStore
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("FUNDOPS_DB_PATH", str(ROOT / "data" / "fundops.db")))
-AMOUNT_FIELDS = {"commitment_amount", "capital_call_amount", "management_fee"}
+AMOUNT_FIELDS = {"commitment_amount", "capital_call_amount", "management_fee", "payment_amount"}
 FIELD_LABELS = {
+    "payment_amount": "Receipt amount",
+    "document_id": "Notice ID check",
+    "receipt_id": "Receipt ID",
+    "remaining_commitment_amount": "Remaining commitment",
     "document_type": "Document type",
     "fund_name": "Fund name",
     "investor_name": "Investor name",
@@ -425,7 +429,7 @@ def _review_map(
 
 def _document_scope_id(
     content: bytes, record: Any, document: Any, register_row: RegisterRow | None = None,
-    report: Any = None,
+    report: Any = None, supporting: SupportingEvidence | None = None,
 ) -> str:
     """Bind a decision to evidence, not time, filenames on disk or UI state."""
     extraction = document.model_dump(
@@ -433,6 +437,7 @@ def _document_scope_id(
     )
     # Keep old, register-free full-document packages addressable. New optional
     # coordinates have no meaning when absent.
+    extraction.pop("source_sha256", None)  # the exact bytes are already included
     if not extraction["requires_source_review"]:
         extraction.pop("requires_source_review")
     if extraction.get("retrieval") is None:
@@ -445,6 +450,10 @@ def _document_scope_id(
         content, record.model_dump_json().encode(),
         json.dumps(extraction, sort_keys=True, separators=(",", ":")).encode(),
     ]
+    if supporting:
+        parts.append(json.dumps(
+            supporting.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
+        ).encode())
     if register_row:
         parts.append(json.dumps([
             register_row.document_id, register_row.sheet, register_row.row_number,
@@ -503,6 +512,7 @@ def _run_notice(
     demo: str | None = None,
     register_row: RegisterRow | None = None,
     register_bytes: bytes | None = None,
+    supporting_upload: Any = None, supporting_role: str | None = None,
 ) -> str:
     """Publish only after all four observable stages succeed."""
     st.session_state.workflow_request_id = request_id
@@ -536,8 +546,25 @@ def _run_notice(
             # Explicit fallback to the named, already displayed canonical record.
             record = st.session_state.record
         source = ingest_validated(notice)
+        related = supporting = None
+        if supporting_upload is not None or supporting_role:
+            if supporting_upload is None or supporting_role not in {"notice", "receipt"}:
+                raise ValueError("A second source needs both a role and a file")
+            related = validate_upload(
+                supporting_upload.name, supporting_upload.getvalue(),
+                getattr(supporting_upload, "type", None), request_id=request_id,
+            )
+            if related.suffix not in {".pdf", ".txt"}:
+                raise WorkflowError(
+                    WorkflowErrorCode.UNSUPPORTED_FILE_TYPE, request_id=request_id,
+                    stage=WorkflowStage.FILE_VALIDATION,
+                )
+            supporting = extract_supporting_document(
+                source, ingest_validated(related), role=supporting_role,
+            )
     mode = st.session_state.get("notice_mode", "bm25")
-    extractor = _selected_extractor()
+    # An instruction in either input blocks provider access across the package.
+    extractor = None if supporting and supporting.requires_source_review else _selected_extractor()
     with observe_workflow_stage(request_id, _extraction_stage(extractor)):
         index = _index_documents([source], mode)
         if mode == "full" or not index.chunks:
@@ -549,14 +576,16 @@ def _run_notice(
                 index, case_id=record.case_id, mode=mode, extractor=extractor,
             )
     with observe_workflow_stage(request_id, WorkflowStage.RECONCILIATION):
-        report = reconcile_document(record, document, register_row=register_row)
+        report = reconcile_document(record, document, register_row=register_row, supporting=supporting)
     with observe_workflow_stage(request_id, WorkflowStage.INDEPENDENT_REVIEW):
         review_report = review_reconciliation(report, reviewer=_selected_reviewer())
-    document_id = _document_scope_id(notice.data, record, document, register_row, report)
+    document_id = _document_scope_id(notice.data, record, document, register_row, report, supporting)
     locators = {
         name: f"{evidence.sheet}!{evidence.cell}"
         for name, evidence in register_row.evidence.items() if evidence.cell
     } if register_row else {}
+    if supporting and supporting.role == "receipt" and "capital_call_amount" in locators:
+        locators["payment_amount"] = locators["capital_call_amount"]
     if register_row and register_row.remaining_commitment:
         limit = register_row.remaining_commitment
         locators["remaining_commitment_amount"] = f"{limit.sheet}!{limit.cell}"
@@ -568,6 +597,7 @@ def _run_notice(
         "selected_field": _default_selected_field(report, review_report),
         "show_upload": False, "register_path": register_path, "register_cells": locators,
         "register_bytes": register_bytes, "register_row": register_row,
+        "supporting": supporting, "supporting_bytes": related.data if related else None,
         "notice_index": index, "notice_source": source, "processed_mode": mode,
         "untrusted_notice": report.requires_source_review, "is_demo": bool(demo),
         "flash": "Reconciliation complete",
@@ -588,10 +618,12 @@ def _set_case(case: str, *, request_id: Optional[str] = None) -> str:
 def _process_upload(
     uploaded: Any, *, request_id: Optional[str] = None,
     register_row: RegisterRow | None = None, register_bytes: bytes | None = None,
+    supporting_upload: Any = None, supporting_role: str | None = None,
 ) -> str:
     return _run_notice(
         filename=uploaded.name, content=uploaded.getvalue(), content_type=getattr(uploaded, "type", None),
         request_id=request_id or new_request_id(), register_row=register_row, register_bytes=register_bytes,
+        supporting_upload=supporting_upload, supporting_role=supporting_role,
     )
 
 
@@ -770,14 +802,25 @@ def _render_upload() -> None:
                 f'Due {_escape(_format_value("due_date", record.due_date))}</div>',
                 unsafe_allow_html=True,
             )
+        options = {"None": None, "Compare a payment receipt": "receipt", "Check another notice ID": "notice"}
+        role = options[st.selectbox("Supporting check (optional)", list(options), key="supporting_check")]
+        related = None
+        if role:
+            related = st.file_uploader(
+                "Payment receipt · PDF or TXT" if role == "receipt" else "Second notice · PDF or TXT",
+                type=["pdf", "txt"], key=f"supporting_{role}",
+            )
+            st.caption("This check uses both selected files locally. It cannot replace a notice value.")
         run, template = st.columns([1, 1])
         if run.button("Extract & reconcile", type="primary", use_container_width=True,
-                      disabled=not notice or (register is not None and row is None), key="main_process"):
+                      disabled=not notice or (register is not None and row is None)
+                      or (role is not None and related is None), key="main_process"):
             request_id = new_request_id()
             try:
                 with st.spinner("Validating source evidence and checking controls…"):
                     _process_upload(
                         notice, request_id=request_id, register_row=row, register_bytes=snapshot,
+                        supporting_upload=related, supporting_role=role,
                     )
             except Exception as exc:
                 _capture_upload_error(exc, request_id=request_id)
@@ -1395,6 +1438,8 @@ def _new_audit_event(
     )
     register = st.session_state.get("register_row")
     origin = st.session_state.get("notice_source")
+    if item.field in {"document_id", "payment_amount"}:
+        origin = st.session_state.get("supporting") or origin
     register_cell = st.session_state.get("register_cells", {}).get(item.field)
     if register_cell and getattr(item, "register_locations", ()):
         register_cell = " · ".join((register_cell, *item.register_locations))
@@ -1407,7 +1452,7 @@ def _new_audit_event(
         "chunk_id": getattr(provenance, "chunk_id", None),
         "case_id": case_id,
         "document_id": st.session_state.get("document_id", "unspecified"),
-        "source_document": str(getattr(document, "source_document", "")) or None,
+        "source_document": origin.source if origin else getattr(document, "source_document", None),
         "source_location": _source_location(provenance),
         "field": getattr(item, "field", "unknown"),
         "expected_value": _audit_scalar(getattr(item, "expected", None)),
@@ -2062,6 +2107,27 @@ def _render_context(record: Any, document: Any) -> None:
             )
 
 
+    if related := st.session_state.get("supporting"):
+        st.markdown("#### Supporting evidence")
+        st.caption("These local checks cannot overwrite a notice field. Only this pair of files was checked.")
+        fields = list(related.fields.items())
+        if related.primary_notice_id:
+            fields.insert(0, ("Primary notice ID", related.primary_notice_id))
+        if fields:
+            st.dataframe(pd.DataFrame([{
+                "Field": _field_label(key), "Source": field.source,
+                "Location": _source_location(field), "Quoted line": field.evidence,
+            } for key, field in fields]), hide_index=True, use_container_width=True)
+        else:
+            st.warning("No verified supporting fields were available. Inspect the original file.")
+        st.download_button(
+            "Download supporting file", data=st.session_state.supporting_bytes,
+            file_name=related.source,
+            mime="application/pdf" if related.source.casefold().endswith(".pdf") else "text/plain",
+            key=f"download_supporting_{_scope_token()}", use_container_width=True,
+        )
+
+
 def _render_extraction_ledger(document: Any) -> None:
     fields = getattr(document, "fields", {})
     if not fields:
@@ -2178,10 +2244,14 @@ def main() -> None:
     _render_case_status(report, document, review_report)
     if report.requires_source_review:
         st.warning("Possible instructions in the source. Model calls were blocked. "
-                   "Check every field against the original notice before deciding.")
+                   "Check every field against the original files before deciding.")
     for item in report.results:
         if item.register_locations:
             st.warning(_literal_label(item.explanation))
+        elif item.field in {"document_id", "payment_amount"}:
+            prefix = _field_label(item.field) + " · "
+            show = st.info if _item_status(item) == "PASS" else st.warning
+            show(_literal_label(prefix + item.explanation))
     _render_flagship_break(report, record, document)
     _render_summary(report, review_by_field, review_report)
 

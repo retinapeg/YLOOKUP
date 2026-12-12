@@ -17,6 +17,7 @@ from .models import (
     ReconciliationReport,
     ReconciliationStatus,
     Severity,
+    SupportingEvidence,
 )
 from .normalization import (
     AmbiguousValueError,
@@ -542,11 +543,94 @@ def _register_control(item: ReconciliationItem, row: RegisterRow) -> Reconciliat
     })
 
 
+def _supporting_control(
+    record: FundRecord, source: SupportingEvidence,
+) -> ReconciliationItem:
+    """Check one explicitly selected second notice or receipt, without a model."""
+    missing = ExtractedField(
+        source=source.source, document_id=source.document_id, confidence=0,
+        abstention_reason="No eligible supporting evidence could be verified.",
+    )
+    if source.role == "notice":
+        first = source.primary_notice_id
+        second = source.fields.get("document_id")
+        unknown = not (first and first.value and second and second.value)
+        duplicate = source.primary_sha256 == source.document_id or (
+            not unknown and _normalize_text(first.value) == _normalize_text(second.value)
+        )
+        if duplicate:
+            reason = "The two notices have identical bytes or the same notice ID. Check for a duplicate."
+        elif unknown:
+            reason = "A unique notice ID could not be verified in both files."
+        else:
+            reason = "The two selected notices have different IDs."
+        if first:
+            reason += f" Primary notice ID on page {first.page}: {first.value}."
+        hold = duplicate or unknown or source.requires_source_review
+        return ReconciliationItem(
+            field="document_id", expected="Distinct notice IDs",
+            observed=second.value if second else None, provenance=second or missing,
+            status=ReconciliationStatus.REVIEW if hold else ReconciliationStatus.PASS,
+            severity=Severity.HIGH if hold else Severity.NONE, explanation=reason,
+        )
+
+    amount = source.fields.get("payment_amount")
+    investor = source.fields.get("investor_name")
+    reference = source.fields.get("bank_account_reference")
+    receipt = source.fields.get("receipt_id")
+    item = ReconciliationItem(
+        field="payment_amount", expected=record.capital_call_amount,
+        observed=amount.value if amount else None, provenance=amount or missing,
+        expected_currency=record.currency, status=ReconciliationStatus.REVIEW,
+        severity=Severity.HIGH, explanation=(
+            "Check the receipt title, receipt ID, investor, payment reference and amount. "
+            "A single, current receipt with explicit currency is required."
+        ),
+    )
+    if (not amount or not investor or not reference or not receipt or not receipt.value
+            or source.requires_source_review):
+        return item
+    try:
+        # Re-read the whole receipt literal. The permissive compatibility
+        # fallback for older OCR observations is never used for settlement.
+        payment = normalize_monetary_evidence(amount.evidence)
+        if payment.amount != amount.value or payment.amount < 0 or not payment.currency:
+            return item
+    except NormalizationError:
+        return item
+    item.observed_currency = payment.currency
+    if (_normalize_text(investor.value) != _normalize_text(record.investor_name)
+            or not record.bank_account_reference or not reference.value
+            or not _normalize_reference(record.bank_account_reference)
+            or _normalize_reference(reference.value) != _normalize_reference(record.bank_account_reference)):
+        item.explanation = "The receipt investor or payment reference does not match the register."
+        return item
+    if payment.currency != record.currency:
+        item.currency_status = ReconciliationStatus.MISMATCH
+        item.explanation = "The receipt and register currencies differ. No conversion or subtraction was made."
+        return item
+    item.currency_status = ReconciliationStatus.PASS
+    item.difference = _difference(payment.amount, record.capital_call_amount)
+    if item.difference:
+        item.status = ReconciliationStatus.MISMATCH
+        direction = "shortfall" if item.difference < 0 else "overpayment"
+        item.explanation = (
+            f"Receipt {direction} of {_money(item.difference.copy_abs(), record.currency)} "
+            "against the selected register call. Check settlement independently."
+        )
+    else:
+        item.status = ReconciliationStatus.PASS
+        item.severity = Severity.NONE
+        item.explanation = "The selected receipt amount, currency, reference and investor match the register."
+    return item
+
+
 def reconcile_document(
     fund_record: FundRecord | Mapping[str, object],
     document: ExtractedDocument | Mapping[str, object],
     *,
     register_row: RegisterRow | None = None,
+    supporting: SupportingEvidence | None = None,
     numeric_tolerance: Decimal = Decimal("0"),
     confidence_threshold: float = 0.80,
 ) -> ReconciliationReport:
@@ -604,6 +688,14 @@ def reconcile_document(
             raise ValueError("selected register row does not match the expected record")
         results = [_register_control(item, register_row) for item in results]
 
+    if supporting is not None:
+        if (supporting.primary_source != document.source_document
+                or document.source_sha256 != supporting.primary_sha256
+                or any(f.document_id and f.document_id != supporting.primary_sha256
+                       for f in document.fields.values())):
+            raise ValueError("supporting evidence belongs to a different primary notice")
+        results.append(_supporting_control(fund_record, supporting))
+
     counts = {status.value: 0 for status in ReconciliationStatus}
     for result in results:
         counts[result.status.value] += 1
@@ -622,7 +714,9 @@ def reconcile_document(
         source_document=document.source_document,
         document_type=document.document_type,
         overall_status=overall,
-        requires_source_review=document.requires_source_review,
+        requires_source_review=(
+            document.requires_source_review or bool(supporting and supporting.requires_source_review)
+        ),
         results=results,
         counts=counts,
     )
