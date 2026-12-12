@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, localcontext
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 import unicodedata
 
 from .models import (
@@ -28,6 +28,9 @@ from .normalization import (
     normalize_monetary_evidence,
     normalize_monetary_value,
 )
+
+if TYPE_CHECKING:
+    from .register import RegisterRow
 
 
 NUMERIC_FIELDS = frozenset(
@@ -134,6 +137,15 @@ def _as_date(value: object) -> date:
     if isinstance(value, date):
         return value
     return date.fromisoformat(str(value).strip())
+
+
+def _difference(observed: Decimal, expected: Decimal) -> Decimal:
+    """Keep fractional cents even with a small ambient decimal context."""
+    with localcontext() as ctx:
+        scale = min(expected.as_tuple().exponent, observed.as_tuple().exponent)
+        magnitude = max(expected.adjusted(), observed.adjusted())
+        ctx.prec = max(ctx.prec, magnitude - scale + 2)
+        return observed - expected
 
 
 def _money(value: Decimal, currency: str) -> str:
@@ -291,12 +303,7 @@ def reconcile_field(
                 **monetary_context,
             )
 
-        # Preserve every supplied decimal place, including fractional cents.
-        with localcontext() as ctx:
-            scale = min(expected_number.as_tuple().exponent, observed_number.as_tuple().exponent)
-            magnitude = max(expected_number.adjusted(), observed_number.adjusted())
-            ctx.prec = max(ctx.prec, magnitude - scale + 2)
-            difference = observed_number - expected_number
+        difference = _difference(observed_number, expected_number)
         if difference.copy_abs() <= numeric_tolerance:
             if currency_status is ReconciliationStatus.PASS:
                 explanation = (
@@ -484,10 +491,62 @@ def reconcile_field(
     )
 
 
+def _register_control(item: ReconciliationItem, row: RegisterRow) -> ReconciliationItem:
+    """An independent register constraint can escalate, never clear a break."""
+    record = row.record
+    if item.field == "investor_name" and row.ambiguous_rows:
+        locations = tuple(f"{row.sheet}!{n}:{n}" for n in row.ambiguous_rows)
+        reason = (
+            "Other active register rows share the record ID or the case, investor, "
+            "fund and payment reference. Confirm the authoritative row against "
+            + ", ".join(locations) + "."
+        )
+    elif item.field == "capital_call_amount" and row.remaining_commitment:
+        limit = row.remaining_commitment
+        balance = limit.value
+        # Only accept the separately parsed literal in the exact selected register.
+        if (not isinstance(balance, Decimal) or not balance.is_finite() or balance < 0
+                or limit.document_id != row.document_id or limit.sheet != row.sheet
+                or not limit.cell):
+            raise ValueError("invalid remaining commitment evidence")
+        locations = (f"{limit.sheet}!{limit.cell}",)
+        amount = record.capital_call_amount
+        comparison = "Register call"
+        # Never compare units across currencies or rely on an ungrounded amount.
+        if (item.currency_status == ReconciliationStatus.PASS and item.difference is not None
+                and item.provenance is not None):
+            observed = _normalize_extracted_money(item.provenance).amount
+            if observed > amount:
+                amount, comparison = observed, "Notice call"
+        if amount > balance:
+            excess = _difference(amount, balance)
+            reason = (
+                f"{comparison} exceeds the remaining commitment of "
+                f"{_money(balance, record.currency)} at {locations[0]} "
+                f"by {_money(excess, record.currency)}."
+            )
+        elif balance > record.commitment_amount:
+            reason = (
+                f"Remaining commitment of {_money(balance, record.currency)} "
+                f"at {locations[0]} exceeds the total commitment."
+            )
+        else:
+            return item
+    else:
+        return item
+
+    status = ReconciliationStatus.REVIEW if item.status == ReconciliationStatus.PASS else item.status
+    return item.model_copy(update={
+        "status": status, "severity": Severity.HIGH, "register_locations": locations,
+        "explanation": f"{reason} {item.explanation}",
+    })
+
+
 def reconcile_document(
     fund_record: FundRecord | Mapping[str, object],
     document: ExtractedDocument | Mapping[str, object],
     *,
+    register_row: RegisterRow | None = None,
     numeric_tolerance: Decimal = Decimal("0"),
     confidence_threshold: float = 0.80,
 ) -> ReconciliationReport:
@@ -539,6 +598,11 @@ def reconcile_document(
                 confidence_threshold=confidence_threshold,
             )
         )
+
+    if register_row is not None:
+        if register_row.record != fund_record:
+            raise ValueError("selected register row does not match the expected record")
+        results = [_register_control(item, register_row) for item in results]
 
     counts = {status.value: 0 for status in ReconciliationStatus}
     for result in results:

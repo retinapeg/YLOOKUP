@@ -173,6 +173,8 @@ class ReconciliationItem(DomainModel):
     difference: DifferenceValue = None
     explanation: str
     provenance: Optional[ExtractedField] = None
+    # Additional register cells or rows supporting a cross-field hold.
+    register_locations: tuple[str, ...] = ()
     expected_currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     observed_currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     currency_status: Optional[ReconciliationStatus] = None

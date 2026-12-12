@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import uuid4
@@ -38,8 +38,12 @@ class RegisterRow:
     document_id: str
     source: str
     evidence: dict[str, ExtractedField]
+    remaining_commitment: ExtractedField | None = None
+    ambiguous_rows: tuple[int, ...] = ()
 
 
+_MAX_AMBIGUOUS_EXAMPLES = 5
+_REMAINING = "remaining_commitment_amount"
 _REQUIRED = {
     "fund_name", "investor_name", "commitment_amount", "capital_call_amount",
     "call_date", "due_date", "currency", "document_type",
@@ -137,6 +141,41 @@ def _record(fields: dict[str, SheetCell]) -> tuple[FundRecord, str]:
     return record, _text(record_id.value)
 
 
+def _identity(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
+
+
+def _flag_ambiguities(rows: list[RegisterRow], explicit_ids: set[int]) -> None:
+    """Keep the first five other matches, even when a key repeats thousands of times."""
+
+    def keys(row: RegisterRow):
+        record = row.record
+        reference = _identity(record.bank_account_reference or "")
+        yield (
+            _identity(record.case_id), _identity(record.investor_name),
+            _identity(record.fund_name), "".join(c for c in reference if c.isalnum()),
+        )
+        # A display identifier derived from case_id does not establish a
+        # duplicate record. Different sleeves can legitimately share a case.
+        if row.row_number in explicit_ids:
+            yield (_identity(row.record_id),)
+
+    groups: dict[tuple[str, ...], list[int]] = {}
+    for row in rows:
+        for key in keys(row):
+            matches = groups.setdefault(key, [])
+            # Keep one extra example because this row may itself be in the list.
+            if len(matches) <= _MAX_AMBIGUOUS_EXAMPLES:
+                matches.append(row.row_number)
+
+    for index, row in enumerate(rows):
+        others = {number for key in keys(row) for number in groups[key]}
+        others.discard(row.row_number)
+        if others:
+            examples = tuple(sorted(others)[:_MAX_AMBIGUOUS_EXAMPLES])
+            rows[index] = replace(row, ambiguous_rows=examples)
+
+
 def _read_rows(upload: ValidatedUpload) -> list[RegisterRow]:
     sheets = read_spreadsheet(upload)
     if len(sheets) > 1:
@@ -147,8 +186,11 @@ def _read_rows(upload: ValidatedUpload) -> list[RegisterRow]:
     sheet, grid = sheets[0]
     if is_archived_source(upload.original_name) or is_archived_source(sheet):
         raise ValueError("archived register")
+    if contains_untrusted_instruction(upload.original_name) or contains_untrusted_instruction(sheet):
+        raise ValueError("instruction in register metadata")
     digest = hashlib.sha256(upload.data).hexdigest()
     rows: list[RegisterRow] = []
+    explicit_ids: set[int] = set()
     columns: dict[str, int] = {}
     used_columns: set[int] = set()
     for number, cells in enumerate(grid, start=1):
@@ -179,8 +221,18 @@ def _read_rows(upload: ValidatedUpload) -> list[RegisterRow]:
             continue
 
         record, record_id = _record(fields)
+        if "record_id" in fields and not _blank(fields["record_id"].value):
+            explicit_ids.add(number)
+        values = record.reconciliation_values()
+        # Use only a stated pre-call balance. A blank cell gives no evidence.
+        if _REMAINING in fields and not _blank(fields[_REMAINING].value):
+            balance = _money(fields[_REMAINING], record.currency)
+            if balance < 0:
+                raise ValueError("negative remaining commitment")
+            values[_REMAINING] = balance
+
         evidence = {}
-        for key, value in record.reconciliation_values().items():
+        for key, value in values.items():
             location = f"{column_letter(columns[key] + 1)}{number}" if key in columns else None
             # Preserve the raw scalar, not the cell's rounded display format.
             raw = fields[key].value if value is not None else None
@@ -200,12 +252,15 @@ def _read_rows(upload: ValidatedUpload) -> list[RegisterRow]:
                     "Register cell is blank." if location else "Register column is absent."
                 ),
             )
+        remaining = evidence.pop(_REMAINING, None)
         rows.append(RegisterRow(
             record=record, record_id=record_id, row_number=number,
             sheet=sheet, document_id=digest, source=upload.original_name, evidence=evidence,
+            remaining_commitment=remaining,
         ))
     if not rows:
         raise ValueError("no active register rows")
+    _flag_ambiguities(rows, explicit_ids)
     return rows
 
 
@@ -221,9 +276,11 @@ def parse_register(
     Select the LP Register worksheet or the workbook's sole worksheet.
     The first non-empty row must name the fields in _REQUIRED and one of
     case_id or record_id. Typed Excel dates and YYYY-MM-DD text are accepted.
-    Optional columns include management_fee and bank_account_reference.
-    If record_status is present, only ACTIVE rows are selectable.
-    Return all candidates in source order, including duplicate case IDs.
+    Optional columns include management_fee, bank_account_reference and a
+    nonnegative remaining_commitment_amount with its own cell evidence.
+    If record_status is present, only ACTIVE rows are selectable. All eligible
+    rows remain in source order. ambiguous_rows lists up to five other physical
+    rows matching the case, investor, fund and reference or an explicit record ID.
     """
     request_id = request_id or str(uuid4())
     upload = validate_upload(filename, content, content_type, request_id=request_id)

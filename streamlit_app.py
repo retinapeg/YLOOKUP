@@ -425,6 +425,7 @@ def _review_map(
 
 def _document_scope_id(
     content: bytes, record: Any, document: Any, register_row: RegisterRow | None = None,
+    report: Any = None,
 ) -> str:
     """Bind a decision to evidence, not time, filenames on disk or UI state."""
     extraction = document.model_dump(
@@ -448,6 +449,14 @@ def _document_scope_id(
         parts.append(json.dumps([
             register_row.document_id, register_row.sheet, register_row.row_number,
         ], separators=(",", ":")).encode())
+        # A newly detected register hold needs a fresh human review even if
+        # the underlying file and ten observed notice fields have not changed.
+        holds = [
+            (item.field, item.status.value, item.register_locations, item.explanation)
+            for item in getattr(report, "results", ()) if item.register_locations
+        ]
+        if holds:
+            parts.append(json.dumps(holds, separators=(",", ":")).encode())
     return "sha256:" + hashlib.sha256(b"\0".join(parts)).hexdigest()
 
 
@@ -540,14 +549,17 @@ def _run_notice(
                 index, case_id=record.case_id, mode=mode, extractor=extractor,
             )
     with observe_workflow_stage(request_id, WorkflowStage.RECONCILIATION):
-        report = reconcile_document(record, document)
+        report = reconcile_document(record, document, register_row=register_row)
     with observe_workflow_stage(request_id, WorkflowStage.INDEPENDENT_REVIEW):
         review_report = review_reconciliation(report, reviewer=_selected_reviewer())
-    document_id = _document_scope_id(notice.data, record, document, register_row)
+    document_id = _document_scope_id(notice.data, record, document, register_row, report)
     locators = {
         name: f"{evidence.sheet}!{evidence.cell}"
         for name, evidence in register_row.evidence.items() if evidence.cell
     } if register_row else {}
+    if register_row and register_row.remaining_commitment:
+        limit = register_row.remaining_commitment
+        locators["remaining_commitment_amount"] = f"{limit.sheet}!{limit.cell}"
     st.session_state.update({
         "record": record, "document": document, "report": report,
         "review_report": review_report, "document_id": document_id,
@@ -740,6 +752,12 @@ def _render_upload() -> None:
                 ), key=f"register_pick_{rows[0].document_id[:16]}",
                 placeholder="Choose by record and physical row",
             )
+            if row and row.ambiguous_rows:
+                st.warning(
+                    "Check the selected record against other active rows "
+                    + ", ".join(map(str, row.ambiguous_rows))
+                    + ". The investor match will require a human decision."
+                )
         else:
             record = st.session_state.record
             source = st.session_state.get("register_row")
@@ -1378,6 +1396,8 @@ def _new_audit_event(
     register = st.session_state.get("register_row")
     origin = st.session_state.get("notice_source")
     register_cell = st.session_state.get("register_cells", {}).get(item.field)
+    if register_cell and getattr(item, "register_locations", ()):
+        register_cell = " · ".join((register_cell, *item.register_locations))
     evidence = getattr(provenance, "evidence", None)
     kwargs = {
         "source_sha256": origin.document_id if origin else None,
@@ -2009,10 +2029,13 @@ def _render_context(record: Any, document: Any) -> None:
     if register_row:
         st.caption("The selected register row supplies the expected amounts and dates. "
                    "The table preserves the value read from each cell before formatting.")
+        register_evidence = dict(register_row.evidence)
+        if register_row.remaining_commitment:
+            register_evidence["remaining_commitment_amount"] = register_row.remaining_commitment
         st.dataframe(pd.DataFrame([{
             "Field": _field_label(field), "Register evidence": item.evidence or "—",
             "Locator": register_cells.get(field, "No column"),
-        } for field, item in register_row.evidence.items()]), hide_index=True, use_container_width=True)
+        } for field, item in register_evidence.items()]), hide_index=True, use_container_width=True)
     workbook_col, source_col = st.columns(2)
     with workbook_col:
         data = st.session_state.get("register_bytes")
@@ -2156,6 +2179,9 @@ def main() -> None:
     if report.requires_source_review:
         st.warning("Possible instructions in the source. Model calls were blocked. "
                    "Check every field against the original notice before deciding.")
+    for item in report.results:
+        if item.register_locations:
+            st.warning(_literal_label(item.explanation))
     _render_flagship_break(report, record, document)
     _render_summary(report, review_by_field, review_report)
 

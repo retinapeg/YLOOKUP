@@ -22,6 +22,7 @@ from app.models import (
     Severity,
 )
 from app.errors import WorkflowStage
+from app.evals import EvaluationConfig, run_evaluation
 from app.reconciliation import reconcile_document
 from app.storage import AuditStore
 from app.review import (
@@ -193,7 +194,13 @@ def test_one_click_demo_loads_complete_exception_workflow(monkeypatch, tmp_path)
     assert any("Field exception recall" in block.value for block in app.markdown)
     assert any("Isolated rule correctness" in block.value for block in app.markdown)
     assert any("Regression gates" in block.value for block in app.markdown)
-    assert len(_dataframe_with_column(app, "Failure").value) == 10
+    # Every failure must remain visible even when the reader improves.
+    actual = _dataframe_with_column(app, "Failure").value
+    report = run_evaluation(EvaluationConfig(output_path=None), write_output=False)
+    assert list(zip(actual["Case"], actual["Failure"])) == [
+        (failure["case_id"], failure["failure_category"]) for failure in report["failures"]
+    ]
+    assert {"CC-007", "CC-020", "CC-025", "CC-027"}.issubset(actual["Case"])
     assert any("Code commit" in block.value for block in app.markdown)
     assert any("Worktree" in block.value for block in app.markdown)
 
