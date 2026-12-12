@@ -10,13 +10,19 @@ This corpus contains entirely fictional institutional investors, funds, notices,
 - `data/evals/notices/` contains text fixtures. Form-feed characters delimit pages.
 - `data/gold/capital_call_reconciliation.json` is the authoritative machine-readable manifest; its companion schema documents the stable envelope.
 
+## Retrieval and challenge data
+
+The development split contains 69 questions in `data/evals/rag_questions.json` over 12 long text notices in `data/evals/long_packs/` and four quarterly PDF and XLSX packages in `data/rag_packs/`. Fifty-five questions have a labelled answer location. Fourteen require abstention. The long notices also retain ten field labels apiece.
+
+A separate [frozen split](../data/evals/heldout/README.md) contains 24 questions across seven packs and ten files. Its manifest pins the exact sources. Keep both the split and the original corpus unchanged. The [evaluation report](EVALUATION.md) distinguishes the first held-out result from regression measurements after inspection.
+
 ## Gold-label contract
 
 Money values are lossless decimal strings, dates are ISO `YYYY-MM-DD`, currencies are ISO 4217 codes, and missing or unresolved extracted values are explicit JSON `null`. An omitted key is unlabelled; a present key with `null` is labelled missing, ambiguous, or conflicting, with the reason in `expected_extraction.null_reasons`.
 
 Each case contains all ten canonical reconciliation fields, per-field expected/observed values, status, severity, signed difference, exception code, and evidence IDs. Evidence records point to an exact file, page, and line. `additional_results` carries batch or cross-document controls such as duplicate notice IDs and payment receipts without changing the application's core record model.
 
-`replayable_against_current_reconciler` means the current deterministic reconciler can reproduce the labelled field results from the canonical extracted values. Ambiguity, duplicate detection, cross-field capacity controls, and payment matching remain explicit evaluation targets even when the current application does not yet implement them.
+`replayable_against_current_reconciler` means the current deterministic reconciler can reproduce the labelled field results from the canonical extracted values. These original flags stay fixed for comparison. The supplementary `python -m app.evals.packages` runner also exercises register ambiguity, available commitment, duplicate ID and receipt checks with the appropriate source files.
 
 ## Scenario rationale
 

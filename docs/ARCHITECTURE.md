@@ -1,6 +1,6 @@
 # Architecture
 
-FundOps Control Room runs in a local Streamlit process. The analyst can reconcile one notice against a selected investor record or ask for one fact across a document pack. Both workspaces use the same source readers and ranking code. Only the reconciliation workspace can record a human decision.
+FundOps Control Room runs in a local Streamlit process. The analyst can reconcile one notice against a selected investor record or ask for one fact across a document pack. Both workspaces use the same source readers and ranking code. The analyst can also attach a second notice for an ID check or a payment receipt for comparison with the selected register. Only the reconciliation workspace can record a human decision.
 
 ## Implemented flow
 
@@ -14,6 +14,8 @@ flowchart TD
     source -->|Register| row["Select expected row"]
     fields -->|Observed| controls["Deterministic checks"]
     row -->|Expected| controls
+    chunks -->|Optional second file| related["Notice ID or receipt"]
+    related -->|Local check| controls
     controls --> review["Independent evidence review"]
     review -->|Control or evidence exception| human["Human decision and reason"]
     human --> audit[("Append-only SQLite history")]
@@ -69,6 +71,8 @@ BM25 is the default in Streamlit. It and the full-document path work offline aft
 
 Financial comparisons use `Decimal`, calendar dates and a separate currency control. For example, GBP 650,000 against GBP 625,000 produces a signed variance of GBP +25,000. A reviewer can confirm that the notice really says GBP 650,000. The mismatch remains. An evidence challenge can also escalate a comparison that passed.
 
+When present, a register's remaining commitment caps the call. Ambiguous rows and excess calls trigger human review while preserving the original comparison. A related file supplies only a local duplicate-ID or receipt check. The role is chosen explicitly, and the primary notice keeps its own fields. A flagged instruction in either file blocks both model stages for the package.
+
 A person records a decision and a reason. Even approval leaves the original result and source evidence unchanged. The application has no payment execution path. The UI records a self-reported reviewer name and defaults to “Local reviewer”. It provides no enterprise authentication.
 
 ### State and retention
@@ -84,6 +88,6 @@ The SQLite triggers reject updates, deletes, replacements and correlated duplica
 
 ## Evaluation path
 
-`python -m app.evals --mode fixture --fail-on-regression` verifies synthetic source hashes and replays extraction, controls and review without model calls. A separate replay with labelled values isolates control correctness from upstream extraction errors. Model runs report coverage and fallback separately.
+`python -m app.evals --mode fixture --fail-on-regression` verifies synthetic source hashes and replays extraction, controls and review without model calls. A separate replay with labelled values isolates control correctness from upstream extraction errors. `python -m app.evals.packages` replays the register-aware workflow using the supplied source, attachment role and row selections, including the two additional labelled controls. Model runs report coverage and fallback separately.
 
 `python -m app.evals.rag compare --embedder fastembed --heldout` compares BM25, dense, hybrid and full context using the local application readers. It separates QA and notice extraction, keeps the frozen challenge split separate, and reports retrieval, citation, numerical, abstention and decoy outcomes. Context measurements include repeated retrievals and show the additional notice conflict check separately. These tests describe the synthetic cases only.

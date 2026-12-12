@@ -7,6 +7,8 @@ flowchart TD
     source -->|Register| row["Select expected row"]
     fields -->|Observed| controls["Deterministic checks"]
     row -->|Expected| controls
+    chunks -->|Optional second file| related["Notice ID or receipt"]
+    related -->|Local check| controls
     controls --> review["Independent evidence review"]
     review -->|Control or evidence exception| human["Human decision and reason"]
     human --> audit[("Append-only SQLite history")]

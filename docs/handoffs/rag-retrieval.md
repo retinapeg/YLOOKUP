@@ -1,4 +1,6 @@
-# Handoff: hybrid retrieval (RAG 2/4) waits on the maths module
+# Historical handoff for the hybrid retrieval exercise
+
+> Leo’s [exercise at 56544f4](https://github.com/retinapeg/YLOOKUP/tree/56544f455b6a014ba8a07479b8a7c2481c9a4d76) still contains the original stubs. The notes below describe that version. For the completed implementation, verified results and current commands see the [integration handoff](fundops-integration.md).
 
 - **Branch:** `feature/rag-retrieval` (from `main` at `0ce5422`, after RAG 1/4 merged)
 - **Code commits:** `a5de9d3`, then review fixes in the commit that also updates this file.

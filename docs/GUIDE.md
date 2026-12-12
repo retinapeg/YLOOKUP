@@ -1,136 +1,110 @@
-# FundOps Control Room (YLOOKUP): technical details
+# FundOps Control Room guide
 
-This is the previous README, moved here unchanged apart from link paths, so "this README" below means this page. The short summary is in the [main README](../README.md).
+Use fictional inputs for the walkthrough. The local audit database stores decision values, reviewer names and notes. It does not archive the uploaded binaries. Keep the exact original files if you will need to verify a decision later.
 
-[![tests](https://github.com/retinapeg/YLOOKUP/actions/workflows/ci.yml/badge.svg)](https://github.com/retinapeg/YLOOKUP/actions/workflows/ci.yml)
+## Start and stop
 
-Offline-first capital-call reconciliation for private-markets fund operations. It reads a capital-call notice (PDF or TXT), extracts typed fields with page-level evidence, checks them against the investor register with deterministic controls, runs a rule-based evidence review, and records the human decision in an append-only SQLite audit log. It is a single-process Streamlit app built as a hackathon project; every fund, investor and amount in the repository is fictional.
-
-![FundOps Control Room after Load Demo Case: the Northstar notice shows GBP 650,000 against an expected GBP 625,000, a high-severity GBP +25,000 deterministic variance and two exceptions awaiting a human decision](images/demo-case.png)
-
-*The Streamlit app running locally with no API key, after clicking **Load Demo Case**. The Northstar fund, investor and amounts are synthetic.*
-
-- **Grounding rule.** In the optional model mode, a model-returned field is kept only if its quoted evidence text appears on the page it cites (case-insensitive, whitespace-normalised match in `_ground_evidence`, [`app/extraction.py`](../app/extraction.py)). Otherwise the field is discarded, the deterministic value is kept where one exists and a warning is shown.
-- **Deterministic controls.** Amounts are compared as Python `Decimal` values with zero tolerance by default; dates, currency, references, missing values and a 0.80 confidence threshold are fixed rules ([`app/reconciliation.py`](../app/reconciliation.py)). No model can clear a control break or make the decision.
-- **Evaluation harness.** `python -m app.evals` runs the current extraction, reconciliation and reviewer code over 27 synthetic cases (270 labelled fields) with 4 count-based regression gates. Current fixture result: **267/270** fields extracted exactly, **12/12** gold exceptions found at 12/14 precision, **210/210** isolated rule outcomes correct, **4/4** gates pass.
-- **No model calls in fixture mode.** The fixture evaluation uses the deterministic extractor and reviewer and reports 0 model calls, so these figures are regression results on synthetic data, not LLM or production accuracy.
-- **Tests.** 150 pytest tests, runnable offline.
+Use Python 3.12 if available. Python 3.11 is also supported. From the repository root, run one command.
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pytest -q                                        # 150 tests
-python -m app.evals --mode fixture --fail-on-regression    # 27-case eval, exits 1 if a gate fails
-streamlit run streamlit_app.py                             # then click "Load Demo Case"
+python3 scripts/demo.py
 ```
 
-No API key or network access is needed after the dependencies are installed.
+On Windows use `py -3.12 scripts/demo.py`. On a system with Make, `make demo` calls the same launcher. It creates or reuses `.venv`, installs the checked-in dependencies if needed and starts Streamlit on localhost. Installation requires access to the package index. Once installed, the default workflow works offline without model credentials.
 
-## System architecture
+Open the printed URL, usually [localhost:8501](http://localhost:8501). Stop the server with Ctrl+C. To use a different port, append `--server.port=8502`. The separate commands `python3 scripts/setup.py` and `python3 scripts/run.py` let you prepare a machine ahead of time and launch without installation.
 
-[Architecture](ARCHITECTURE.md#implemented-flow)
+![Welcome screen with a fictional PDF and workbook package](images/welcome.png)
 
-*Purple: model call · blue: deterministic code · green: human · amber: evaluation · grey: storage · dashed: external, optional, mocked or planned*
+## Follow a discrepancy
 
-An analyst loads the synthetic Northstar demo or uploads a text-based PDF/TXT notice; after bounded validation, the deterministic label parser extracts typed fields with page-level evidence. Reconciliation compares those fields with a checked-in canonical JSON fund record using `Decimal` and date rules (the XLSX register is shown and downloadable but not parsed live), and the evidence reviewer then checks each field's citation as a separate step. Rows that break a control or lack supporting evidence go to the exception queue, where a human decision and reason are appended to the SQLite audit log, while the eval harness replays the same extraction, reconciliation and review code over the synthetic gold corpus. Diagram source: [`docs/architecture.mmd`](architecture.mmd).
+1. Choose **Load Demo Case**. The notice and register are the [Northstar package](../data/demo/northstar_growth_fund_ii/). **Load Clean Match** opens a separate case with no exceptions.
+2. Under **Reconciliation Results**, select the capital call. The register expects GBP 625,000 in `LP Register!I2`. The incoming PDF says GBP 650,000 on page 1. The signed variance is GBP +25,000. The notice also moves the deadline from 30 September 2026 in `M2` to 28 September 2026.
+3. Open **Fund Record** to inspect register cells or download either original. **Extraction Ledger** shows typed values, source lines, field methods and ranked passages for indexed extraction. An uncalibrated extraction score is only a review aid.
+4. Select **Exception Queue**. A supported finding means the source really states the observed value. The discrepancy still requires a person. Enter a reason of at least eight characters and a reviewer name. Choose **Needs investigation**, **Approved** or **Rejected**. The name is self-reported.
+5. In **Audit Log**, inspect the action, original variance, reason and source references. The saved decision changes the review status. The original mismatch stays visible. No model or UI action sends payments.
 
-The optional model boundary is limited to interpreting document text and independently reviewing cited evidence. Typed normalisation, financial comparisons, severities, exception states and audit writes remain deterministic. Module boundaries are documented in [docs/ARCHITECTURE.md](ARCHITECTURE.md) and the canonical interfaces in [docs/AGENT_CONTRACTS.md](AGENT_CONTRACTS.md). Design questions (why an LLM at all, hallucination handling, scaling, what is implemented versus mocked) are answered in [docs/TECHNICAL_FAQ.md](TECHNICAL_FAQ.md).
+![A human reviews the source, control variance and evidence finding before recording a decision](images/review.png)
 
-## How AI is used
+![The audit log shows a saved investigation while the controls still show the original difference](images/audit.png)
 
-- **Off by default.** The offline demo and the fixture evaluation make no model calls. With `OPENAI_API_KEY` set, two sidebar checkboxes enable an OpenAI-compatible chat-completions model (`OPENAI_MODEL`, default `gpt-4.1-mini`, temperature 0, JSON output); see [Optional model mode](#optional-model-mode).
-- **Extraction.** The model receives the notice's page text and proposes fields. A field is kept only if it parses to the field's type, has a confidence between 0 and 1 and quotes evidence found on the cited page; otherwise the deterministic value or an explicit abstention is kept and a warning is shown.
-- **Evidence review.** The model receives one field's value, citation and reconciliation result and returns `SUPPORTED`, `CHALLENGE` or `INSUFFICIENT_EVIDENCE`. Local checks overrule a `SUPPORTED` verdict when the cited evidence negates the value, does not contain it or contains a competing value. A failed call becomes `NOT_REVIEWED` and the row stays in the human queue.
-- **What stays deterministic or human.** The model has no tools and no write access. Normalisation, `Decimal` comparisons, severities, exception states and audit writes are code, and only a person records Approved, Rejected or Needs investigation.
-- **Evaluation.** `--mode model` in the eval harness scores grounded model-origin fields separately from fallbacks, but no model-mode result is recorded; the published figures come from the deterministic path.
+Reloading the same evidence and extraction restores its decisions. Changing source bytes, expected values, register row, supporting file, extraction or ranked trace can change the package digest. The UI shows up to 200 most recent events for the selected case and digest. Older events remain in SQLite. The default database is `data/fundops.db`. Set `FUNDOPS_DB_PATH` before launch for a separate database. Keep the database and any local reports private.
 
-## Requirements
+## Process a notice and register
 
-`requirements.txt` resolves on Python 3.9 to 3.13. Streamlit excludes 3.9.7, and the pinned `pandas<2.3` publishes no wheels for Python 3.14. [`.python-version`](../.python-version) selects 3.12 for pyenv or uv.
+Choose **Upload Document**. Add one text-bearing PDF or UTF-8 TXT notice, then an optional XLSX or UTF-8 CSV register. A notice alone uses the expected record displayed in the form. On a fresh session this is the bundled Albion record. Supply the intended register to avoid comparing unrelated records.
 
-## Demo flow
+* Use **Download register template** or the [CSV example](../data/demo/northstar_growth_fund_ii/investor_register.csv). The register must have one visible worksheet or a visible sheet named `LP Register` in a visible multi-sheet workbook. The first non-empty row is the header.
+* Include `record_id` or `case_id`, plus `fund_name`, `investor_name`, `commitment_amount`, `capital_call_amount`, `call_date`, `due_date`, `currency` and `document_type`. Use `bank_account_reference` and `management_fee` when applicable. Supply `remaining_commitment_amount` to check the call against the undrawn balance. The app can flag an excess even if the register and notice agree. If `record_status` is present, only `ACTIVE` rows are eligible.
+* Use literal amounts, unambiguous grouping, three-letter currencies and ISO dates or native date cells. The register rejects formulas, error cells, conflicting units and ambiguous short amounts like `625.005`. A typed numeric workbook cell can express fractional cents exactly.
+* **Select the authoritative row** by physical row, record ID and investor. A document or model cannot select it for you. Rows with matching identifiers can still require investigation after selection. Choose **Extract & reconcile**. If validation fails, the previous completed package remains active.
+* Use **Settings** to select the context for the next load. BM25 is the default. Full document reads the entire notice, and dense and hybrid use local embeddings. Reprocess after changing settings.
 
-1. Click **Load Demo Case** to load the fictional Northstar Growth Fund II package.
-2. Inspect the typed values and exact PDF evidence in the **Extraction Ledger**.
-3. Note the register expectation of GBP 625,000 and the notice amount of GBP 650,000.
-4. Open **Reconciliation Results** to see the deterministic GBP +25,000 amount variance and the two-day due-date variance.
-5. Open **Exception Queue** to inspect the separate evidence-review findings; source support never clears a reconciliation break.
-6. Record **Needs investigation** with a reason, then confirm the new document-scoped event in **Audit Log**.
-7. Open **Evals** to run the current code over the synthetic corpus and inspect denominators, regression gates and failed cases.
+The file limit is 10 MiB per input and 500 pages per notice. Scans need an existing text layer. XLSX intake limits the workbook to 32 sheets, 50,000 rows per sheet, 256 columns and 250,000 grid cells overall. Hidden content, unsupported coordinates and lossy dates are rejected. Read [failure handling](FAILURE_MODES.md) for recovery steps.
 
-The audit database defaults to `data/fundops.db`. To start from an empty audit log, point `FUNDOPS_DB_PATH` at a new file:
+## Compare a receipt or a second notice
+
+Under **Upload Document**, use **Supporting check (optional)** to add one related PDF or TXT file. These checks run locally. They preserve the original notice comparison. Select only files that belong together.
+
+* **Compare a payment receipt** checks the investor, reference, currency and amount against the selected register. Use a current document titled `Payment Receipt` with a receipt ID, investor name, payment reference and an explicit receipt amount in GBP, USD or EUR. Missing or conflicting evidence, including an unverified currency, requires human review.
+* **Check another notice ID** compares two labelled notice IDs and the source hashes. A repeat or unverifiable ID requires review. A different ID establishes only that these two IDs differ. No other documents are searched. A superseded notice can supply an ID for this check but cannot supply the current call amount.
+* **Fund Record** lists verified lines and offers the original supporting file. **Download exact source document** on an exception returns the file that supplied that observation. An attachment changes the package digest. Review does not carry across packages.
+
+To reproduce the settlement check, select the [notice](../data/evals/notices/cc-027_payment_receipt_shortfall.txt), the [register](../data/evals/investor_register.xlsx) and row 30, `REC-CC-027-A`. Choose **Compare a payment receipt** and add the [receipt](../data/evals/notices/cc-027_payment_receipt_shortfall_receipt.txt). The notice agrees with the register. The receipt is GBP 20 short.
+
+![Receipt check showing a GBP 20 shortfall and a link to the exact supporting source](images/receipt.png)
+
+## Ask for one fact
+
+Choose **Ask documents**. Pick the current notice, the whole current register, a synthetic package, or up to eight uploaded files totalling at most 25 MiB. Give different files distinct basenames. Where several investors or reporting periods appear, identify one explicitly.
+
+| Evidence | Example question | Expected evidence |
+| --- | --- | --- |
+| Northstar notice | What is the capital call amount? | GBP 650,000.00 on page 1 |
+| Current Northstar register | What is the capital call amount for Alderstone Civic Pension Partnership? | GBP 625,000.00 in `LP Register!I2` |
+| Quarterly report + workbook, pack-01 | What is the fair value of Sedge Networks Ltd? | GBP 3,195,819.20 in `Holdings!D3` |
+| Northstar notice | Who is the auditor? | Explicit refusal, no citation |
+
+**Verify citation** highlights the quoted text in its source passage. **Inspect ranked evidence** lists hits and ranks, including material excluded from answers. A page offset indexes normalized text, starting at zero and excluding the end position. A spreadsheet quote is a rendered row with an exact cell locator. Check the original workbook for formatting and stored values.
+
+![A PDF answer with its original passage and precise highlight](images/ask-documents.png)
+
+![A named portfolio holding with its workbook and cell citation](images/workbook.png)
+
+Changing the search method keeps the submitted question and clears the previous result. Submit again to compare evidence. BM25, dense and hybrid retrieve up to five passages. Full document checks all available chunks. The reader handles stated facts only and can miss a contradiction outside a retrieved set. Use full context and inspect the original before relying on an amount. Search cannot update the register, reconciliation or audit log.
+
+## Command line and model settings
+
+To use the following commands, activate the prepared environment with `source .venv/bin/activate` on macOS/Linux or `.venv\Scripts\Activate.ps1` in PowerShell. Alternatively invoke `.venv/bin/python` or `.venv\Scripts\python.exe` directly.
 
 ```bash
-FUNDOPS_DB_PATH="$(mktemp -d)/audit.db" streamlit run streamlit_app.py
+python -m app.ask "When is payment due?" data/demo/northstar_growth_fund_ii/capital_call_notice.pdf
+python -m app.ask "What is the fair value of Sedge Networks Ltd?" data/rag_packs/pack-01 --mode hybrid --json
+python -m app.ask "Who is the auditor?" data/demo/northstar_growth_fund_ii/capital_call_notice.txt
 ```
 
-## Why deterministic reconciliation is separate from LLM interpretation
+An answer exits with 0, a refusal with 1, and an input or processing error with 2. Use `--mode bm25`, `dense`, `hybrid` or `full` and optionally `-k 1` through `-k 20` for ranked methods.
 
-Document interpretation is probabilistic: wording, layout and terminology vary. A model can help map that material into a narrow schema, but it is not the authority for arithmetic or control outcomes.
+* The first dense or hybrid request downloads BGE weights to `.cache/fastembed` or `FASTEMBED_CACHE_PATH`. Once cached, `HF_HUB_OFFLINE=1` allows disconnected runs. The search reader never sends a question to a hosted model.
+* Optional extraction and evidence review each require explicit selection under **Settings** and an `OPENAI_API_KEY` in the server environment. `OPENAI_MODEL` and `OPENAI_BASE_URL` can select a compatible endpoint. See [the environment template](../.env.example). Export settings before launch. The launcher does not load `.env`.
+* Enabling provider access sends text to that provider and can consume paid usage. Use only approved material. Indexed extraction can request individual fields. Review can make a call for each applicable field. A flagged instruction blocks these calls for the notice. Pattern detection cannot identify every hostile document.
+* **Evals** runs the synthetic fixture check locally. Its retrieval section displays a compatible local `.rag_index/comparison.json` when present. Follow the [evaluation report](EVALUATION.md) to generate it and interpret the results.
 
-Reconciliation is deterministic because the same typed inputs must always produce the same result. Python `Decimal` arithmetic, date calculations, explicit missing and review states, currency checks, confidence thresholds and fixed severity rules decide whether values agree. The independent reviewer only assesses whether cited evidence supports an extracted value; it cannot rewrite extraction, clear a deterministic mismatch or make the human decision.
-
-When model mode is enabled, each accepted model field must identify a known field, typed value, page, confidence and evidence text found on that page. Invalid, partial, unavailable or ungrounded model output falls back visibly or remains reviewable. Without `OPENAI_API_KEY`, model mode fails closed to the offline deterministic path rather than crashing.
-
-## Evaluation
-
-```bash
-python -m app.evals --mode fixture --fail-on-regression
-```
-
-The runner verifies fixture SHA-256 hashes, executes the current extraction, reconciliation and reviewer code over the versioned corpus in [`data/gold/`](../data/gold), writes a JSON result (`eval_results.json` by default, git-ignored) and prints explicit numerators and denominators. Current fixture-mode output:
-
-| Measure | Result | Scope |
-| --- | ---: | --- |
-| Exact normalised extraction | 267/270 (98.9%) | All labelled fields |
-| Numeric extraction | 53/54 (98.1%) | Numeric fields |
-| Date extraction | 53/53 (100%) | Date fields |
-| Correct abstention | 28/29 (96.6%) | Gold-missing fields |
-| Field exception precision | 12/14 (85.7%) | 21 replayable cases |
-| Field exception recall | 12/12 (100%) | 21 replayable cases |
-| Isolated rule correctness | 210/210 (100%) | Gold extraction injected into deterministic rules |
-| Reviewer escalation precision | 13/16 (81.2%) | Case-level labels |
-| Reviewer escalation recall | 13/17 (76.5%) | Case-level labels |
-| Model calls | 0 | Fixture mode |
-
-The four regression gates are: every document completes without fallback, zero wrong statuses in isolated reconciliation, zero exception false negatives, and zero high-severity exception false negatives. Failed cases stay visible in the output even when the gates pass; the four reviewer-escalation misses need context beyond a single field's evidence (register ambiguity, a batch duplicate, a remaining-commitment check and a payment-receipt check).
-
-Model mode (`--mode model`) tracks grounded model-origin fields separately from deterministic fallback or fill-ins, so hybrid results cannot be reported as model accuracy. No model-mode result is recorded in this repository. The corpus is a regression fixture, not evidence of real-world accuracy or production readiness. Scenario-level labels are in [docs/DATASET.md](DATASET.md).
-
-## Optional model mode
-
-The offline path is the default. To try the OpenAI-compatible extraction and evidence-review adapters:
-
-```bash
-export OPENAI_API_KEY="..."
-export OPENAI_MODEL="gpt-4.1-mini"
-# Optional compatible endpoint:
-export OPENAI_BASE_URL="https://api.openai.com/v1"
-streamlit run streamlit_app.py
-```
-
-Only treat a run as model-backed when its field provenance shows `OPENAI_COMPATIBLE` and no fallback warning applies. Model processing sends document text or minimised field evidence to the configured endpoint.
-
-## Tests
+## Verify the build
 
 ```bash
 python -m pytest -q
 python -m app.evals --mode fixture --fail-on-regression
 python -m scripts.smoke_demo
+python -m app.evals.packages
 ```
 
-The smoke script runs the clean-match and Northstar cases, the no-key model fallback and an audit append without starting the UI. There is no separate JavaScript frontend; Streamlit UI behaviour is covered by the Python test suite.
+The optional browser test runs a temporary local server with a disposable audit database and synthetic inputs. Install Playwright only in a development environment. The same script produces the unedited screenshots in this guide.
 
-## Known limitations
+```bash
+python -m pip install playwright==1.66.0
+python -m playwright install chromium --only-shell
+python -m scripts.browser_demo --output .cache/screens
+```
 
-- All funds, investors, documents, amounts and labels are synthetic. There has been no validation on real documents.
-- The UI ingests text-based PDF/TXT notices. The XLSX register is a real downloadable fixture, but the demo loads its checked-in canonical JSON row rather than parsing the workbook live.
-- OCR, layout-aware candidate extraction, entity resolution, batch deduplication, remaining-commitment controls, amended-notice linking and payment-receipt matching are not implemented. The eval output keeps representative misses visible.
-- The independent reviewer is field- and evidence-scoped; it cannot detect issues that require a second register row, unlabelled layout context, another document or cross-field portfolio state unless that context is added upstream.
-- SQLite is local single-process storage. The app has no SSO, RBAC, tenant isolation, immutable source archive, malware scanner, managed encryption or production deployment controls.
-- Human **Approved**, **Rejected** and **Needs investigation** actions append audit events only. They do not update a fund administrator system or move money.
-- Fixture confidence values and latency measurements are descriptive local signals, not calibrated probabilities or service-level objectives.
-
-## Development
-
-Changes extend the single canonical module for each concern listed in [docs/ARCHITECTURE.md](ARCHITECTURE.md#canonical-module-ownership) rather than adding parallel implementations, and follow the [integration rules](AGENT_CONTRACTS.md#integration-rules) that keep model interpretation, deterministic controls, evidence review and human decisions as separate authorities: a model may interpret source text but must not perform financial arithmetic, clear a control break or make a human decision. CI runs the offline test suite and the fixture evaluation with regression gates on every push and pull request.
+[Small laptop](images/laptop.png) · [Mobile landing screen](images/mobile.png) · [Architecture](ARCHITECTURE.md#implemented-flow) · [Interface contracts](AGENT_CONTRACTS.md) · [Technical FAQ](TECHNICAL_FAQ.md)

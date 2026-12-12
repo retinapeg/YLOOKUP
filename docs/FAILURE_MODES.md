@@ -1,23 +1,29 @@
-# Failure modes
+# Failure handling
 
-FundOps Control Room fails closed at input and persistence boundaries, and surfaces uncertain extraction as reviewable workflow state. A failed or partial operation must never be presented as completed.
+A rejected input leaves the previous completed case on screen. Always check the active investor and source before recording a decision. An unanswered question leaves the reconciliation and audit history unchanged.
 
-| Failure | Detection | User behaviour | System behaviour | Recovery |
-|---|---|---|---|---|
-| Unsupported file type | Extension and content/signature validation disagree with the allowlist | Show the accepted formats; do not start the workflow | Reject before writing a temporary file; `415 unsupported_file_type` | Upload a supported PDF or text file |
-| File exceeds the configured limit | Check declared and actual byte count before parsing | Show the maximum size without losing the active case | Reject and clean up any partial temporary file; `413 file_too_large` | Upload a smaller file or split the source |
-| PDF parsing fails | Parser raises, returns no usable pages, or produces no text | Explain that the document could not be read; do not show invented fields | Stop that parse, remove temporary files, and return `422 malformed_pdf` | Retry with a text-based PDF or use the bundled deterministic demo |
-| XLSX is malformed | The reusable validator rejects a malformed workbook | Identify the workbook problem without a stack trace | Do not persist partial rows; return `422 malformed_xlsx` | XLSX import is not exposed in the MVP UI; use the JSON fund record |
-| Required field is missing | Typed input validation or reconciliation finds an absent required value | Highlight the field and route the case to review | Represent extracted omissions as `MISSING`/uncertain; reject an unusable request with `422 missing_required_field` | Correct the source/record or resolve the exception with a reason |
-| AI service is unavailable | Credentials are absent, connection fails, or provider returns an availability error | Show a warning that deterministic extraction was used | Fall back to deterministic extraction and attach a warning; if no safe fallback exists, return `503 ai_unavailable` | Continue with the fallback or retry the provider later |
-| AI response is invalid | JSON parsing and typed schema validation fail | Show that AI output was not trusted | Discard the response, retain no fabricated fields, and fall back; otherwise return `502 ai_invalid_response` | Continue with deterministic results or retry |
-| AI request times out | The configured provider deadline expires | Show a timeout warning while preserving the current case | Cancel/abandon the provider call and fall back; otherwise return `504 ai_timeout` | Continue with deterministic results or retry later |
-| Duplicate record or repeated submission | **Not implemented in the current single-document UI**; the synthetic corpus contains a labelled duplicate case | Do not claim automatic duplicate protection in the MVP | Production design: compare stable business keys and document hashes, preserve both sources, and return `409 duplicate_record` rather than overwrite | Add batch context and an idempotency store before production use |
-| Audit/database write fails | SQLite transaction, constraint, lock, or disk error | State clearly that the decision was **not saved** | Roll back atomically, leave prior audit state unchanged, and return `503 audit_write_failed` | Retry after storage is available; verify the event appears once |
+## Recover a workflow
 
-## Error and health contract
+| Symptom | What happened | Safe next step |
+| --- | --- | --- |
+| File rejected | Empty, too large, wrong format, invalid encoding or invalid package structure | Check the [file limits and templates](GUIDE.md#process-a-notice-and-register). Export text and CSV as UTF-8. Renaming a file does not convert it. |
+| No readable passages | The PDF may contain only images, or the document may be blank or encrypted | Obtain an approved, text-bearing original. Preserve the old version separately if you use an OCR copy. |
+| Register rejected | Required headers, literal amounts or dates are missing or ambiguous. Hidden data, formulas, errors or instruction-like content may also block intake. | Check the exact source with the administrator. Use a verified values-only export and select an active row explicitly. |
+| Wrong investor or repeated record ID | A name or identifier can occur on multiple physical rows | Check the sheet, row and investor independently. If the authoritative row is unclear, stop and investigate. |
+| Dense search unavailable | Weights have not been downloaded, the model cache is unavailable or the local runtime failed | Use BM25 or full context. For embeddings, retry with a writable local cache and access to the model on first use. |
+| Refusal or missing field | No eligible passage, conflicting values, an unsupported question or an ambiguous amount | Read the cited context and originals, specify one fact and an identifier, or try full context. Never substitute a missing amount with zero. |
+| Source instruction warning | Potential document-borne instructions triggered quarantine | Inspect the original. The app blocks provider calls for that notice and routes its fields for human review. In QA the reader excludes flagged chunks. A detector cannot prove a document safe. |
+| Provider timeout, invalid JSON or unsupported quote | A suggestion failed availability, schema or grounding checks | Check extraction methods and warnings. Local fallback may supply a supported field. Missing evidence stays unresolved. Failed evidence review requires a person. |
+| Flagged balance with zero variance | The notice matches the register, but the call exceeds the stated balance or the balance exceeds the legal commitment | Check the cited register cells independently. The notice variance and capacity check are separate. |
+| Receipt or second notice unresolved | Identity, currency, reference, amount or ID could not be established | Check that the selected files and row belong together. In **Fund Record**, inspect the supporting evidence and original attachment. |
+| Arithmetic break despite evidence confirmation | The reviewer confirmed what the document says. It still differs from the register. | Investigate, then record the human decision and reason. The deterministic variance stays visible. |
+| Decision could not be saved | The write failed or SQLite is unavailable | Verify the selected package and its history before retrying. Check disk space and permissions on `FUNDOPS_DB_PATH`. A failed append does not count as a decision. |
+| Missing history after reprocessing | The source, selected row, values or extraction trace may differ | Compare original files and package digests. Events remain attached to the package that was actually reviewed. |
+| Comparison report unavailable | A local report is missing, unreadable or comes from a different application or dataset version | Regenerate the [local comparison](EVALUATION.md#reproduce-the-comparison) in this checkout. |
 
-The domain errors carry status codes and a small stable envelope so a future HTTP API can expose them consistently:
+## Diagnostic boundaries
+
+`app.errors.WorkflowError` exposes a catalogued code, status, message, request ID, stage and retry flag. For example, the structured error for an invalid workbook is
 
 ```json
 {
@@ -25,17 +31,13 @@ The domain errors carry status codes and a small stable envelope so a future HTT
     "code": "malformed_xlsx",
     "status": 422,
     "message": "The spreadsheet could not be read. Check the file and try another copy.",
-    "request_id": "request identifier",
+    "request_id": "c51e6ece-7936-491d-825d-079a75961701",
     "stage": "file_validation",
     "retryable": false
   }
 }
 ```
 
-The current Streamlit UI does not return this envelope over an application API; it presents a safe message and reference ID rather than a traceback. Streamlit's lightweight liveness endpoint is `/_stcore/health`; `200` means the Streamlit process is responding, not that the AI provider or every uploaded document is healthy. Dependency failures are reported on the affected request instead of making liveness depend on an optional provider.
+Streamlit shows a safe message and reference ID for workflow errors. Its `/_stcore/health` endpoint reports process liveness only. Provider connectivity and document validity are checked on demand.
 
-## Logging and audit
-
-The observability helper emits structured JSON stage logs with `request_id`, `workflow_stage`, `duration_ms`, and `success`/`failure`, plus a safe error code on failure. It accepts only a fixed metadata schema so document text, prompts, credentials, and provider bodies cannot be logged accidentally. The Streamlit document workflow correlates validation, extraction, reconciliation, and independent review under one request ID; a later human decision uses its own request ID for the audit append.
-
-Human decisions are append-only in normal application flow. Every new audit event contains an ID, timezone-aware timestamp, audit request ID, case and package identifiers, source document and location, field, expected/observed/difference snapshots, expected/observed currency context, evidence-review status, actor, decision, and reason. The package identifier is a SHA-256 digest over source bytes, the canonical record, and the completed extraction, excluding operational extraction timestamps. A new decision appends an event; it never edits the extracted source or an earlier event. SQLite update/delete/replace guards provide a second line of enforcement, and a failed audit write is not reflected as saved in the UI. This is not a claim of a cryptographically immutable external ledger.
+The structured logger accepts an allowlist of stage metadata. Keep document text, filenames, secrets and provider responses out of diagnostic reports. SQLite separately stores sensitive decision values, attribution, reasons, evidence references and fingerprints. Protect it and the original files. SQLite triggers guard normal append-only use. An administrator with database access can still alter the schema.

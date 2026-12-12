@@ -9,6 +9,7 @@
 | Index a pack | `local_index` | `HybridIndex` |
 | Ask a question | `ask` | `AnswerResult` with cited fact or abstention, context and ranks |
 | Extract a notice | `extract_indexed_document` or `extract_document` | `ExtractedDocument` |
+| Bind an optional second notice or receipt | `extract_supporting_document` | `SupportingEvidence` with both file hashes and exact local quotations |
 | Compare values | `reconcile_document` | `ReconciliationReport` |
 | Review support | `review_reconciliation` | `ReviewReport` |
 | Record a human action | `AuditStore.append` | Persisted `AuditEvent` |

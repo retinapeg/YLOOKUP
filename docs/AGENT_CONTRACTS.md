@@ -25,7 +25,7 @@ notice = folder / "capital_call_notice.pdf"
 source = ingest_bytes(notice.name, notice.read_bytes())
 index = local_index([source], mode="bm25")
 document = extract_indexed_document(index, case_id=row.record.case_id, mode="bm25")
-report = reconcile_document(row.record, document)
+report = reconcile_document(row.record, document, register_row=row)
 review = review_reconciliation(report)
 
 result = ask(index, "When is payment due?", mode="bm25")
@@ -53,7 +53,7 @@ Use a single visible sheet, or a workbook with an `LP Register` sheet and no hid
 | `call_date`, `due_date` | Typed workbook dates or YYYY-MM-DD text |
 | `currency`, `document_type` | Normalized three-letter currency and a `DocumentType` value |
 
-Optional fields include `bank_account_reference` and `management_fee`. When `record_status` is present, only `ACTIVE` records are selectable. The parser rejects archived sources, formulas, error cells, detected instructions and conflicting currency markers in the register sheet. The common control order comes from `FundRecord.reconciliation_values()`.
+Optional fields include `bank_account_reference` and `management_fee`. An explicit `remaining_commitment_amount` adds a separate `RegisterRow.remaining_commitment` observation. `ambiguous_rows` lists up to five examples of other active rows sharing the explicit record ID or the case, fund, investor and payment reference. Neither changes the ten canonical fields. When `record_status` is present, only `ACTIVE` records are selectable. The parser rejects archived sources, formulas, error cells, detected instructions and conflicting currency markers in the register sheet. The common control order comes from `FundRecord.reconciliation_values()`.
 
 ### Intake and chunking
 
@@ -100,11 +100,17 @@ For trusted local file paths, `app.retrieval.open_pack_index(paths, embedder, ro
 
 The default parser is deterministic. The optional OpenAI-compatible extractor may propose fields. Validate the name, typed value, finite confidence, page and source quotation. A proposal for an existing labelled value must agree with the parser and retain the exact source line. A new narrative amount or date needs an independently parsed direct assertion with a matching literal. Reject conflicts. Preserve each field's method on partial output and disclose fallback. A flagged instruction blocks provider calls for both extraction and evidence review.
 
+A snapshot extraction carries `source_sha256`. The ranked path checks the complete set of eligible chunks for optional fee or reference cues. If the document has no such cue and no labelled observation, the field is absent. A conflict or missed labelled value stays unresolved.
+
+`app.extraction.extract_supporting_document(primary, related, *, role)` takes two ingested PDF or TXT snapshots. `role="notice"` checks IDs only, including on an older notice. `role="receipt"` requires a current payment receipt with an ID, investor, reference and a single explicit supported amount. The resulting `SupportingEvidence` binds both source hashes and all available page, chunk and span locators. The application checks both sources before permitting any provider call. Supplementary observations and their review stay local.
+
 ## Deterministic controls
 
 `app.normalization.normalize_monetary_value` returns a finite `Decimal` and any explicit currency. It handles supported US and European separators, currency codes and symbols, signs and balanced accounting parentheses. `normalize_currency_code` produces uppercase comparison codes. Route ambiguity or unsupported syntax to review or abstention. Never remove punctuation blindly, treat percentages as money or use binary floating-point for control arithmetic.
 
-`app.reconciliation.reconcile_document(fund_record, document, *, numeric_tolerance=Decimal("0"), confidence_threshold=0.80)` requires matching case IDs. It makes no external calls. Each `ReconciliationItem` preserves field, typed expected and observed values, status, severity, explanation, available provenance and signed difference. Differences are observed minus expected in exact numeric units or calendar days. Check the separate currency result before claiming monetary equivalence. The application performs no FX conversion.
+`app.reconciliation.reconcile_document(fund_record, document, *, register_row=None, supporting=None, numeric_tolerance=Decimal("0"), confidence_threshold=0.80)` requires matching case IDs. It makes no external calls. Each `ReconciliationItem` preserves field, typed expected and observed values, status, severity, explanation, available provenance and signed difference. Differences are observed minus expected in exact numeric units or calendar days. Check the separate currency result before claiming monetary equivalence. The application performs no FX conversion.
+
+The selected register row must match the expected record. Its balance and duplicate-row controls can add a high-severity hold to an existing item. Additional register references appear in `register_locations`. The original notice-to-register variance remains intact. An optional supporting input must match the extracted primary source and SHA-256. It adds a separate `document_id` or `payment_amount` result. Subtract only after checking receipt identity, reference and currency. A missing or contradictory receipt stays unresolved.
 
 | Status | Meaning |
 | --- | --- |
@@ -121,13 +127,15 @@ The default parser is deterministic. The optional OpenAI-compatible extractor ma
 
 The UI takes an explicit `APPROVED`, `NEEDS_INVESTIGATION` or `REJECTED` action and a reason of at least eight characters. Only report success after `app.storage.AuditStore.append(event)` returns a saved `AuditEvent` with its ID. Never overwrite an existing decision. A new decision appends another event and leaves every comparison intact.
 
-* The application derives the audit `document_id` from the notice bytes, expected record and extraction snapshot excluding field timestamps. An uploaded or demo register adds the register hash, sheet and row. This package digest is distinct from the raw file digest on a chunk.
+* The application derives the audit `document_id` from the notice bytes, expected record and extraction snapshot excluding field timestamps. An uploaded or demo register adds the register hash, sheet, row and any new register holds. A supporting document adds its role, hash, bound fields and primary source reference. This package digest is distinct from the raw file digest on a chunk.
 * Each event stores case and package IDs, field, values, currencies, difference, reviewer outcome, source locator, action, actor, reason, UTC time and request ID. Available source, register and quotation SHA-256 values, register locator and chunk ID support later verification. Legacy rows can lack those fields.
 * Read with `store.list_events(case_id=case_id, document_id=scope)` and `store.latest_decision(case_id, field, document_id=scope)`. Never reuse a decision across package digests. A repeated non-null request ID for the same case, package and field is rejected.
 
 ## Evaluation and observability
 
 `app.evals.run_evaluation(EvaluationConfig(...))` runs production modules and verifies corpus hashes by default. Keep fixture, combined extraction and model-origin metrics distinct. Report model coverage and fallback with conditional accuracy. Isolate control correctness by replaying gold values. Retain failures and denominators, and write generated reports atomically outside version control.
+
+`python -m app.evals.packages` separately replays analyst-selected workbook rows, notice and receipt roles using pinned inputs. The original fixture benchmark still measures the single primary source and canonical record alone.
 
 The retrieval CLI scores recall at ranks 1, 3 and 5 over answerable cases. `app.evals.rag compare` adds exact values including units, verified citation correctness among emitted answers, correct and false abstentions, decoy exposure and resistance, context and latency. Full context has no rank. Report index opening, model warm-up and extra conflict-check context separately. Freeze new sources, expected answers and labels before scoring. Separate the first held-out run from later regression runs.
 
