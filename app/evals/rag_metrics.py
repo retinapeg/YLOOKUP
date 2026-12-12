@@ -211,3 +211,30 @@ def operating_metrics(runs: Sequence[dict]) -> dict:
         **{key: {"total": total, "mean": total / len(runs) if runs else None}
            for key, total in totals.items()},
     }
+
+
+def regression_failures(report: Mapping) -> list[str]:
+    """Post-baseline regression checks on the fixed, synthetic comparison.
+
+    Safety checks apply equally to all modes. Coverage floors reflect that the
+    dense-only control has substantially lower recall on the long notices.
+    """
+    failures = []
+    for task in ("qa", "extraction", "heldout"):
+        if task == "heldout" and task not in report:
+            continue
+        for mode in ("full", "bm25", "dense", "hybrid"):
+            metrics = report[task]["summary"][mode]["all"]
+            scope = f"{task}/{mode}"
+            for name in ("citation_correct", "abstention"):
+                rate = metrics[name]
+                if not rate["denominator"] or rate["numerator"] != rate["denominator"]:
+                    failures.append(f"{scope} · {name} below 100% or no support")
+            if metrics["decoy_answer"]["numerator"] or not metrics["decoy_answer"]["denominator"]:
+                failures.append(f"{scope} · decoy cited or no decoy cases")
+            floor = 0.90
+            if mode == "dense" and task != "heldout":
+                floor = 0.35 if task == "extraction" else 0.50
+            if (metrics["grounded_answer"]["value"] or 0) < floor:
+                failures.append(f"{scope} · grounded answer coverage below {floor:.0%}")
+    return failures

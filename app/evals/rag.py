@@ -19,6 +19,7 @@ These are synthetic regression measurements, not production or model accuracy.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import platform
@@ -35,6 +36,7 @@ from app.evals.rag_metrics import (
     first_covering_rank,
     operating_metrics,
     quality_metrics,
+    regression_failures,
     score_result,
 )
 from app.evals.runner import write_evaluation_results
@@ -325,6 +327,15 @@ def _heldout_questions():
     return manifest["questions"]
 
 
+def comparison_fingerprint() -> str:
+    """Identify the measured application even in a source-only export."""
+    digest = hashlib.sha256()
+    for path in sorted((ROOT / "app").rglob("*.py")):
+        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def run_comparison(indexes: PackIndexes, *, heldout: bool = False) -> dict:
     """Score QA and the original full-notice baseline without sharing gold with production."""
     if indexes.embedder is None:
@@ -339,7 +350,9 @@ def run_comparison(indexes: PackIndexes, *, heldout: bool = False) -> dict:
         indexes.embedder.embed_query("Local embedding warm-up")
         warmup_ms = 1000 * (perf_counter() - start)
     report = {
-        "schema_version": "1.0.0", "synthetic": True,
+        "schema_version": "1.1.0", "synthetic": True,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "application_sha256": comparison_fingerprint(),
         "embedder": indexes.embedder.name, "k": TOP_K, "modes": list(MODES),
         "manifest_sha256": labels, "embedding_warmup_ms": warmup_ms,
         "python": platform.python_version(),
@@ -366,6 +379,9 @@ def run_comparison(indexes: PackIndexes, *, heldout: bool = False) -> dict:
     if indexes.embedder.name.startswith("hashing"):
         report["notes"].insert(0, "Hashing is a non-semantic test double. Do not report as dense results.")
     report["pack_open_latency"] = latency_metrics(indexes.open_ms)
+    if isinstance(indexes.embedder, FastEmbedEmbedder):
+        failures = regression_failures(report)
+        report["regression_gates"] = {"passed": not failures, "failures": failures}
     return report
 
 
@@ -401,6 +417,9 @@ def format_comparison(report: dict) -> str:
     lines.append(f"\nOpened {open_times['count']} packs in {open_times['total_ms']:.1f} ms")
     if report["embedding_warmup_ms"] is not None:
         lines.append(f"Embedding warm-up took {report['embedding_warmup_ms']:.1f} ms")
+    if gates := report.get("regression_gates"):
+        lines.append("Synthetic regression checks · " + ("PASS" if gates["passed"] else "FAIL"))
+        lines.extend(gates["failures"])
     return "\n".join(lines)
 
 
@@ -416,6 +435,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare = sub.add_parser("compare", help="score retrieval, grounded QA and typed notice extraction")
     compare.add_argument("--embedder", default="fastembed", choices=("fastembed", "hashing"))
     compare.add_argument("--heldout", action="store_true", help="also score the frozen held-out suite separately")
+    compare.add_argument("--fail-on-regression", action="store_true",
+                         help="exit 1 on citation, refusal, decoy or coverage regressions (FastEmbed only)")
     for command in (retrieval, compare):
         command.add_argument("--index-root", type=Path, default=DEFAULT_INDEX_ROOT)
         command.add_argument("--output", type=Path)
@@ -423,6 +444,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         if args.command == "compare":
+            if args.fail_on_regression and args.embedder != "fastembed":
+                parser.error("--fail-on-regression requires real local FastEmbed embeddings")
             indexes = PackIndexes(make_embedder(args.embedder), args.index_root)
             report = run_comparison(indexes, heldout=args.heldout)
             print(format_comparison(report))
@@ -443,6 +466,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Evaluation failed: {exc}", file=sys.stderr)
         return 2
+    if args.command == "compare" and args.fail_on_regression:
+        return 0 if report["regression_gates"]["passed"] else 1
     if args.command == "retrieval" and args.min_recall_at_5 is not None:
         overall = report["summary"]["hybrid"]["all"]
         recall = overall["recall@5"] / overall["questions"] if overall["questions"] else 0.0

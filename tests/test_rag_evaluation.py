@@ -177,6 +177,12 @@ def test_comparison_runs_real_pipeline_without_network_or_heldout(tmp_path, monk
         assert fields["decoy_answer"]["numerator"] == 0
         assert qa["context_bytes"]["mean"] > qa["context_words"]["mean"] > 0
         assert len(report["extraction"]["by_field"][mode]) == 10
+        if mode in ("full", "bm25"):
+            assert qa["grounded_answer"]["numerator"] == 55
+            assert qa["citation_correct"]["numerator"] == 55
+            assert qa["abstention"]["numerator"] == 14
+            assert fields["grounded_answer"]["numerator"] == 108
+            assert fields["numeric_exact"]["numerator"] == 25
         if mode != "full":
             assert qa["recall@5"]["denominator"] == 55
             assert fields["recall@5"]["denominator"] == 108
@@ -203,3 +209,48 @@ def test_bm25_only_never_initializes_an_embedding_backend(tmp_path, monkeypatch)
     report = json.loads(output.read_bytes())
     assert report["summary"]["bm25"]["all"]["questions"] == 55
     assert report["embedder"] == "none (BM25 only)"
+
+
+def test_synthetic_gates_detect_each_failure_and_reject_no_support():
+    from copy import deepcopy
+    from app.evals.rag_metrics import regression_failures
+
+    metrics = {
+        "abstention": {"numerator": 2, "denominator": 2},
+        "citation_correct": {"numerator": 8, "denominator": 8},
+        "decoy_answer": {"numerator": 0, "denominator": 3},
+        "grounded_answer": {"value": 1.0},
+    }
+    report = {
+        task: {"summary": {mode: {"all": deepcopy(metrics)} for mode in rag.MODES}}
+        for task in ("extraction", "qa", "heldout")
+    }
+    assert not regression_failures(report)
+    dense = report["extraction"]["summary"]["dense"]["all"]
+    dense["grounded_answer"]["value"] = .36
+    assert not regression_failures(report)
+    dense["grounded_answer"]["value"] = .34
+    report["qa"]["summary"]["bm25"]["all"]["decoy_answer"]["numerator"] = 1
+    report["heldout"]["summary"]["hybrid"]["all"]["citation_correct"]["numerator"] = 7
+    report["heldout"]["summary"]["full"]["all"]["abstention"] = {"numerator": 0, "denominator": 0}
+    failures = regression_failures(report)
+    assert len(failures) == 4
+    assert {failure.split()[0] for failure in failures} == {
+        "extraction/dense", "qa/bm25", "heldout/hybrid", "heldout/full",
+    }
+
+
+def test_test_doubles_cannot_pass_the_live_embedding_gate(tmp_path):
+    with pytest.raises(SystemExit) as caught:
+        rag.main(["compare", "--embedder", "hashing", "--index-root", str(tmp_path), "--fail-on-regression"])
+    assert caught.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_historical_replay_rejects_unverified_code(monkeypatch, tmp_path):
+    from scripts import replay_handover
+
+    monkeypatch.setattr(replay_handover.subprocess, "check_output", lambda *a, **kw: b"# altered")
+    with pytest.raises(ValueError, match="digest"):
+        with replay_handover.original_extractor(tmp_path):
+            pytest.fail("unverified module loaded")
