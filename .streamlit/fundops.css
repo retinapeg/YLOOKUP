@@ -88,7 +88,7 @@ h4 { color: var(--ink); letter-spacing: -.02em;
 .drawer-kicker { color: var(--muted); text-transform: uppercase; font-size: .69rem;
   font-weight: 800; letter-spacing: .09em; margin-bottom: .2rem;
 }
-.drawer-row { padding: .55rem 0; border-top: 1px solid #e8eeeb; }
+.drawer-row { padding: .43rem 0; border-top: 1px solid #e8eeeb; }
 .drawer-label { color: var(--muted); text-transform: uppercase; font-size: .65rem;
   font-weight: 760; letter-spacing: .075em; margin-bottom: .14rem;
 }
@@ -288,6 +288,9 @@ div[data-testid="stTabs"] [data-baseweb="tab-list"] { gap: 1.55rem; }
 [data-testid="stForm"] input { background: transparent; }
 [data-testid="stPopover"] button p { font-size: .88rem; font-weight: 600; }
 [data-testid="stPopover"] { margin-bottom: 0; }
+@media (min-width: 761px) {
+  [data-testid="stRadio"] { transform: translateY(-.9rem); }
+}
 @media (max-width: 1060px) {
   .block-container { padding: 1.2rem 1.45rem 3rem; }
   .welcome { padding: 4% 3.5%; gap: 3%; }

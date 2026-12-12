@@ -1290,8 +1290,8 @@ def _render_evidence_drawer(item: Any, report: Any) -> None:
                 str(_value(method)).replace("_", " ").title() if method else "Not provided",
             )
             + _drawer_row(
-                "Confidence",
-                f"{float(confidence):.0%}" if confidence is not None else "Not provided",
+                "Extraction confidence",
+                f"{float(confidence):.0%} · Uncalibrated" if confidence is not None else "Not provided",
             )
             + _drawer_row("Register cell", st.session_state.get("register_cells", {}).get(field, "—")),
             unsafe_allow_html=True,
@@ -1341,6 +1341,7 @@ def _new_audit_event(
     note: str,
     *,
     request_id: str,
+    actor: str = "Local reviewer",
 ) -> AuditEvent:
     report = st.session_state.report
     document = st.session_state.document
@@ -1389,7 +1390,7 @@ def _new_audit_event(
         "request_id": request_id,
         "decision": decision,
         "note": note.strip(),
-        "actor": "Local reviewer",
+        "actor": actor.strip(),
         "created_at": datetime.now(timezone.utc),
     }
     model_fields = getattr(AuditEvent, "model_fields", {})
@@ -1501,16 +1502,21 @@ def _render_exception_detail(
         )
 
     st.markdown("##### Human action")
-    st.caption("Your reason and the source references will be saved in the audit log.")
+    st.caption("The log saves your decision, reason, source references and self-reported reviewer name.")
     form_key = (
         f"review-{getattr(report, 'case_id', 'case')}-"
         f"{_scope_token()}-{selected_field}"
     )
     with st.form(form_key, clear_on_submit=True):
-        reason = st.text_input(
+        note_col, reviewer_col = st.columns([3, 1])
+        reason = note_col.text_input(
             "Reason (required)",
             placeholder="At least 8 characters — cite the control or follow-up",
             max_chars=280,
+        )
+        actor = reviewer_col.text_input(
+            "Reviewer", value="Local reviewer", max_chars=64,
+            help="Self-reported name for the local audit log. No identity verification is performed.",
         )
         investigate_col, approve_col, keep_col = st.columns(3)
         investigate = investigate_col.form_submit_button(
@@ -1531,7 +1537,9 @@ def _render_exception_detail(
         )
         if action is not None:
             clean_reason = reason.strip()
-            if len(clean_reason) < 8:
+            if not actor.strip() or not actor.isprintable():
+                st.error("Enter a reviewer name to record the decision.")
+            elif len(clean_reason) < 8:
                 st.error("Enter a reason of at least 8 characters before recording this action.")
             else:
                 request_id = new_request_id()
@@ -1548,6 +1556,7 @@ def _render_exception_detail(
                                     decision,
                                     clean_reason,
                                     request_id=request_id,
+                                    actor=actor,
                                 )
                             )
                         except Exception as exc:
