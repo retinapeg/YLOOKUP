@@ -92,9 +92,13 @@ def exercise(page, url: str, output: Path) -> None:
     def switch(name):
         page.get_by_text(name, exact=True).first.click()
 
-    def choose(label, value):
+    def choose(label, value, *, search=False):
         select = page.locator('[data-testid="stSelectbox"]').filter(has_text=label)
         select.locator('[data-baseweb="select"]').click()
+        if search:
+            # Streamlit virtualizes long registers. Filter the control by
+            # record ID before selecting a physical row outside the viewport.
+            select.locator("input").fill(value)
         page.get_by_role("option").filter(has_text=value).first.click()
 
     def upload_pair(notice, register):
@@ -205,7 +209,7 @@ def exercise(page, url: str, output: Path) -> None:
     expect(inputs).to_have_count(2)
     inputs.nth(0).set_input_files(cases / "notices/cc-027_payment_receipt_shortfall.txt")
     inputs.nth(1).set_input_files(cases / "investor_register.xlsx")
-    choose("Select the authoritative row", "REC-CC-027-A")
+    choose("Select the authoritative row", "REC-CC-027-A", search=True)
     choose("Supporting check (optional)", "Compare a payment receipt")
     expect(inputs).to_have_count(3)
     expect(button("Extract & reconcile")).to_be_disabled()
@@ -219,10 +223,10 @@ def exercise(page, url: str, output: Path) -> None:
     page.locator(".case-strip").scroll_into_view_if_needed()
     capture("receipt")
     tab("Fund Record")
-    expect(button("Download supporting file")).to_be_visible()
+    expect(page.get_by_text("Download supporting file", exact=True)).to_be_visible()
     button("Load Clean Match").click()
     expect(page.get_by_role("tab", name="Exception Queue (0)")).to_be_visible()
-    expect(button("Download supporting file")).to_have_count(0)
+    expect(page.get_by_text("Download supporting file", exact=True)).to_have_count(0)
     assert not unexpected and not errors, (unexpected, errors)
     print("Browser journey passed with isolated synthetic evidence.")
 
