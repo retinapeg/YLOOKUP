@@ -34,10 +34,11 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from itertools import groupby
 from pathlib import Path, PureWindowsPath
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
+from xml.etree import ElementTree
 
 from app.errors import WorkflowError
 from app.file_handling import MAX_PAGES, MAX_UPLOAD_BYTES, ValidatedUpload, validate_upload
@@ -527,6 +528,86 @@ RawSheet = Tuple[str, List[List[SheetCell]]]
 _FORMULA = re.compile(r"^(?:=|[+\-@]\s*[a-zA-Z_][\w.]*\s*[|(])")
 
 
+_XLSX_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_XLSX_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,4})?")
+_XlsxScalars = dict[tuple[int, int], Union[Decimal, str]]
+
+
+def _xlsx_scalars(worksheet) -> _XlsxScalars:
+    """Recover literals before openpyxl converts decimal points/exponents to float.
+
+    Use the read-only worksheet's resolved part in the validated archive.
+    A sheet's title, ordinal and part filename need not correspond.
+    """
+    result: _XlsxScalars = {}
+    number = 0
+    with worksheet._get_source() as source:
+        for _, row in ElementTree.iterparse(source):
+            if row.tag != _XLSX_NS + "row":
+                continue
+            number = int(row.get("r", number + 1))
+            col = 0
+            for cell in row.findall(_XLSX_NS + "c"):
+                ref = cell.get("r")
+                col = _split_cell(ref)[0] if ref else col + 1
+                kind = cell.get("t", "n")
+                if kind not in ("n", "d") or cell.find(_XLSX_NS + "f") is not None:
+                    continue  # in particular, never accept a cached formula result
+                values = cell.findall(_XLSX_NS + "v")
+                if len(values) > 1:
+                    raise IngestionError("Multiple literals in one cell")
+                if not values or not values[0].text:
+                    continue
+                text = values[0].text.strip()
+                if not text or len(text) > 64 or len(result) >= _MAX_CELLS:
+                    raise IngestionError("Workbook scalar limit exceeded")
+                if kind == "d":
+                    result[number, col] = text
+                    continue
+                if not _XLSX_NUMBER.fullmatch(text):
+                    raise IngestionError("Invalid workbook numeric literal")
+                value = Decimal(text)
+                if len(value.as_tuple().digits) > 28 or abs(value.adjusted()) > 308:
+                    raise IngestionError("Workbook numeric precision or exponent out of range")
+                result[number, col] = value
+            row.clear()
+    return result
+
+
+def _xlsx_value(cell, literal: Union[Decimal, str, None], epoch: datetime) -> object:
+    """Bind each numeric or date cell to its original value at that coordinate."""
+    value = cell.value
+    if literal is None:
+        if value is not None and cell.data_type in ("n", "d"):
+            raise IngestionError("Missing original workbook scalar")
+        return value
+    if cell.data_type == "n" and isinstance(literal, Decimal):
+        return literal
+    if cell.data_type != "d":
+        raise IngestionError("Workbook scalar type mismatch")
+    if isinstance(literal, Decimal):
+        # Protect calendar controls from rounded-to-midnight fractions and
+        # Excel's fictitious 1900-02-29. Respect the workbook's date epoch.
+        from openpyxl.utils.datetime import to_excel
+
+        if Decimal(str(to_excel(value, epoch))) != literal:
+            raise IngestionError("Lossy workbook date conversion")
+    else:
+        # openpyxl can parse a prefix of an ISO date and drop a suffix.
+        # Python's own ISO parser also truncates beyond microseconds.
+        if re.search(r"[.,][0-9]{7}", literal):
+            raise IngestionError("Unsupported timestamp precision")
+        if isinstance(value, datetime):
+            expected = datetime.fromisoformat(literal)
+        elif isinstance(value, time):
+            expected = time.fromisoformat(literal)
+        else:
+            expected = date.fromisoformat(literal)
+        if expected != value:
+            raise IngestionError("Lossy workbook timestamp conversion")
+    return value
+
+
 def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
     """Read visible, bounded grids from the exact validated bytes.
 
@@ -536,7 +617,9 @@ def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
     sheets: List[RawSheet] = []
     total_cells = total_chars = 0
 
-    def append_sheet(name: str, rows: Iterable[Sequence]) -> None:
+    def append_sheet(
+        name: str, rows: Iterable[Sequence], literals: Optional[_XlsxScalars] = None
+    ) -> None:
         nonlocal total_cells, total_chars
         grid: List[List[SheetCell]] = []
         width = 1
@@ -549,12 +632,12 @@ def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
                 raise IngestionError("Spreadsheet grid exceeds the processing limit")
             cells = []
             for col, cell in enumerate(row, 1):
-                if upload.suffix == ".csv":
+                if literals is None:
                     value = cell
                     fmt = "General"
                     kind = "f" if _FORMULA.match(value.lstrip()) else "s"
                 else:
-                    value = cell.value
+                    value = _xlsx_value(cell, literals.pop((number, col), None), workbook.epoch)
                     fmt = cell.number_format or "General"
                     kind = cell.data_type
                     if value is not None and (cell.column != col or cell.row != number):
@@ -565,6 +648,8 @@ def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
                     raise IngestionError("Spreadsheet text exceeds the processing limit")
                 cells.append(SheetCell(value, fmt, kind))
             grid.append(cells)
+        if literals:
+            raise IngestionError("Workbook contains unlocated scalars")
         total_cells += width * len(grid)
         sheets.append((name, grid))
 
@@ -587,7 +672,7 @@ def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
                     # Untrusted dimension hints can hide later rows or request
                     # an enormous blank grid. Inspect actual cell coordinates.
                     worksheet.reset_dimensions()
-                    append_sheet(worksheet.title, worksheet.iter_rows())
+                    append_sheet(worksheet.title, worksheet.iter_rows(), _xlsx_scalars(worksheet))
             finally:
                 workbook.close()
         else:
@@ -599,27 +684,58 @@ def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
     return sheets
 
 
-def _cell_text(cell: SheetCell) -> str:
+_StoredNotes = dict[tuple[str, int], list[str]]
+
+
+def _cell_text(cell: SheetCell, stored: Optional[list[str]], address: str) -> str:
     if cell.data_type in ("f", "e"):
         return "[formula omitted]" if cell.data_type == "f" else "[cell error]"
     text = _format_cell(cell.value, cell.number_format)
-    if isinstance(cell.value, (int, float, Decimal)) and not isinstance(cell.value, bool):
-        # A rounded display is not exact evidence. Keep formatting only if
-        # it preserves the number stored in the underlying spreadsheet cell.
+    if isinstance(cell.value, Decimal):
         percent = "%" if text.endswith("%") else ""
-        raw = Decimal(str(cell.value)) * (100 if percent else 1)
-        shown = text.rstrip("%").replace(",", "").replace("(", "-").replace(")", "")
-        if Decimal(shown) != raw:
-            return format(raw, "f") + percent
+        raw = cell.value.scaleb(2) if percent else cell.value
+        shown = Decimal(text.rstrip("%").replace(",", "").replace("(", "-").replace(")", ""))
+        if raw != shown:
+            # Excel writers can serialize residual digits beyond the 15th
+            # significant place. Keep the visible cell AND its exact literal
+            # together for these tiny differences. Never use the displayed
+            # number for controls, which operate on the raw SheetCell.
+            delta = (raw - shown).copy_abs()
+            if (
+                stored is not None and not percent
+                and delta <= Decimal("1e-9") and delta.adjusted() <= raw.adjusted() - 15
+            ):
+                stored.append(f"{address} = {raw}")
+            else:
+                return format(raw, "f") + percent
     # A cell cannot inject a new row or column into the citable text format.
     return text.replace("|", r"\u007c")
 
 
-def _display_sheets(upload: ValidatedUpload) -> List[Tuple[str, Grid]]:
-    return [
-        (name, [(n, [_cell_text(cell) for cell in row]) for n, row in enumerate(rows, 1)])
-        for name, rows in read_spreadsheet(upload)
-    ]
+def _display_sheets(
+    upload: ValidatedUpload, notes: Optional[_StoredNotes] = None
+) -> List[Tuple[str, Grid]]:
+    sheets = []
+    rendered_chars = 0
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, 28)
+        for name, rows in read_spreadsheet(upload):
+            grid = []
+            for n, row in enumerate(rows, 1):
+                stored = [] if notes is not None else None
+                values = [
+                    _cell_text(cell, stored, f"{column_letter(col)}{n}")
+                    for col, cell in enumerate(row, 1)
+                ]
+                rendered_chars += sum(map(len, values))
+                if notes is not None and stored:
+                    notes[name, n] = stored
+                    rendered_chars += sum(map(len, stored))
+                if rendered_chars > _MAX_RENDERED_CHARS:
+                    raise IngestionError("Rendered cells exceed the processing limit")
+                grid.append((n, values))
+            sheets.append((name, grid))
+    return sheets
 
 
 def read_xlsx_sheets(path: Path) -> List[Tuple[str, Grid]]:
@@ -656,10 +772,13 @@ def _sheet_flags(text: str) -> Tuple[bool, bool]:
 
 
 def _chunk_sheets(
-    sheets: Sequence[Tuple[str, Grid]], document_id: str, source: str, source_type: str
+    sheets: Sequence[Tuple[str, Grid]], document_id: str, source: str, source_type: str,
+    notes: _StoredNotes,
 ) -> Tuple[List[SourceChunk], List[str]]:
     chunks: List[SourceChunk] = []
     warnings: List[str] = []
+    if notes:
+        warnings.append("Some displayed figures differ from the stored decimals shown below their table.")
 
     rendered_chars = 0
     for sheet_name, grid in sheets:
@@ -742,6 +861,9 @@ def _chunk_sheets(
                     body = [heading, column_line] + [
                         " | ".join([str(number)] + span(cells)) for number, cells in group
                     ]
+                    for number, _ in group:
+                        if stored := notes.get((sheet_name, number)):
+                            body.append("Stored decimals: " + ", ".join(stored))
                     text = "\n".join(body)
                     rendered_chars += len(text)
                     if rendered_chars > _MAX_RENDERED_CHARS:
@@ -783,10 +905,11 @@ def ingest_validated(upload: ValidatedUpload, source: str | None = None) -> Inge
         if upload.suffix in (".pdf", ".txt"):
             chunks = _chunk_pages(_read_pages(upload), digest, source, source_type)
         else:
-            sheets = _display_sheets(upload)
+            notes: _StoredNotes = {}
+            sheets = _display_sheets(upload, notes)
             if upload.suffix == ".csv":
                 sheets = [(Path(source).stem, sheets[0][1])]
-            chunks, warnings = _chunk_sheets(sheets, digest, source, source_type)
+            chunks, warnings = _chunk_sheets(sheets, digest, source, source_type, notes)
     except IngestionError:
         raise
     except Exception as exc:
