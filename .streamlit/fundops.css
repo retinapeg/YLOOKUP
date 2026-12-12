@@ -14,14 +14,10 @@
   --red-soft: #fbe8e6;
 }
 .stApp { background: var(--wash); color: var(--ink); }
-.block-container { max-width: 1450px; padding: 1.6rem 3.1rem 3.5rem; }
+.block-container { max-width: 1450px; padding: .85rem 3.1rem 3.5rem; }
 header[data-testid="stHeader"] { background: transparent; display: none; }
 #MainMenu,
 footer { visibility: hidden;
-}
-html,
-body,
-[class*="st-"] { font-size: 16px;
 }
 h1,
 h2,
@@ -165,7 +161,7 @@ button[kind="secondary"],
 button[kind="secondaryFormSubmit"] { background: white; border: 1px solid #ccd9d5;
   color: var(--ink);
 }
-[data-testid="stRadio"] [role="radiogroup"] { display: flex; gap: .16rem; border-radius: .7rem;
+[data-testid="stRadio"] [role="radiogroup"] { margin: 0; display: flex; gap: .16rem; border-radius: .7rem;
   background: #e7eeeb; padding: .24rem; width: 100%;
 }
 [data-testid="stRadio"] label { flex: 1; display: flex; justify-content: center;
@@ -199,7 +195,7 @@ button[kind="secondaryFormSubmit"] { background: white; border: 1px solid #ccd9d
   text-transform: uppercase;
 }
 .welcome { position: relative; overflow: hidden; display: grid; grid-template-columns: 1.05fr 1fr;
-  gap: 4%; align-items: center; margin: 1.5rem 0 .5rem; padding: 4.6% 5%; background: #103f36;
+  gap: 4%; align-items: center; margin: 1.1rem 0 .4rem; padding: 4.6% 5%; background: #103f36;
   color: white; border-radius: 1.1rem;
 }
 .welcome::after { content: ""; position: absolute; width: 640px; height: 640px; right: -130px;
@@ -280,6 +276,18 @@ button[kind="secondaryFormSubmit"] { background: white; border: 1px solid #ccd9d
 div[data-testid="stTabs"] button p { font-size: .89rem; font-weight: 620; }
 div[data-testid="stTabs"] [data-baseweb="tab-list"] { gap: 1.55rem; }
 
+/* Streamlit gives Markdown blocks a negative paragraph margin. Custom cards
+   contain no paragraphs at the outer boundary, so keep the full column gap. */
+[data-testid="stMarkdownContainer"]:has(> :is(.brand, .welcome, .local-state, .case-strip,
+  .break-card, .metric-card, .comparison-grid, .annotation, .evidence, .panel, .answer-card,
+  .quote, .question-head, .drawer-row, .drawer-label, .drawer-kicker, .section-heading)) {
+  padding-bottom: 1rem;
+}
+[data-testid="stForm"] [data-baseweb="input"] { background: #f5f8f7; border: 1px solid #d2dfda; }
+[data-testid="stForm"] [data-baseweb="input"]:focus-within { border-color: var(--green); }
+[data-testid="stForm"] input { background: transparent; }
+[data-testid="stPopover"] button p { font-size: .88rem; font-weight: 600; }
+[data-testid="stPopover"] { margin-bottom: 0; }
 @media (max-width: 1060px) {
   .block-container { padding: 1.2rem 1.45rem 3rem; }
   .welcome { padding: 4% 3.5%; gap: 3%; }

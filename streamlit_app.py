@@ -797,7 +797,6 @@ def _render_answer(result: AnswerResult, question: str) -> None:
         with st.expander("Verify citation"):
             source = next(c for c in result.context if c.chunk_id == citation.chunk_id)
             st.text(citation.location())
-            st.text(f"Source SHA-256   {citation.document_id}\nChunk           {source.chunk_id}")
             if citation.char_start is not None:
                 st.caption(f"Normalized page characters {citation.char_start}–{citation.char_end} "
                            "(exclusive end). Highlighted below.")
@@ -810,10 +809,17 @@ def _render_answer(result: AnswerResult, question: str) -> None:
                 st.error("The citation could not be verified. Check the original source.")
                 return
             before, match, after = source.text[:start], source.text[start:end], source.text[end:]
-            st.markdown(
-                f'<pre class="source-preview">{_escape_source(before)}<mark>{_escape_source(match)}</mark>'
-                f'{_escape_source(after)}</pre>', unsafe_allow_html=True,
+            if len(before) > 500 or len(after) > 750:
+                st.caption("Showing nearby text. The full location is recorded above.")
+                before, after = before[-500:], after[:750]
+            # st.markdown replaces a raw preformatted block with its own
+            # renderer and loses the selected span. Feed only escaped text to
+            # the sanitized HTML widget and keep the source line breaks.
+            st.html(
+                f'<div class="source-preview">{_escape_source(before)}<mark>{_escape_source(match)}</mark>'
+                f'{_escape_source(after)}</div>'
             )
+            st.text(f"Source SHA-256   {citation.document_id}\nChunk           {source.chunk_id}")
     else:
         st.warning(answer.abstention_reason)
         st.caption("Try a single named item or period. Switch to the full document to check for omitted evidence.")
@@ -892,6 +898,7 @@ def _ask_workspace() -> None:
     if mode in {"hybrid", "dense"}:
         st.caption("FastEmbed runs locally. The first use downloads model weights. Documents stay on this device.")
     if not inputs:
+        st.session_state.pop("qa_package", None)
         st.info("Add files above to start a private search in this session.")
         st.session_state.pop("qa_result", None)
         st.session_state.pop("qa_index", None)
@@ -1058,7 +1065,7 @@ def _render_summary(
         item for item in exceptions if str(getattr(item, "field", "")) not in review_by_field
     ]
     metrics = [
-        ("Documents processed", 1, "Current package", ""),
+        ("Notices processed", 1, "Current package", ""),
         ("Fields reconciled", len(items), "Deterministic controls", "green"),
         ("Exceptions", len(exceptions), "Requiring attention", "red" if exceptions else "green"),
         ("High-risk exceptions", len(high_risk), "Priority queue", "red" if high_risk else "green"),
@@ -1305,7 +1312,7 @@ def _render_reconciliation_workspace(
     review_report: Any = None,
     document: Any = None,
 ) -> None:
-    st.caption("Select any row to inspect the document evidence. Exceptions are prioritized at the top.")
+    st.caption("Select a field to check its evidence. Exceptions appear first.")
     table_col, evidence_col = st.columns([4.2, 1.45])
     with table_col:
         _render_reconciliation_table(
@@ -1494,7 +1501,7 @@ def _render_exception_detail(
         )
 
     st.markdown("##### Human action")
-    st.caption("A short reason is required. Decisions are appended to the audit log and never overwrite source data.")
+    st.caption("Your reason and the source references will be saved in the audit log.")
     form_key = (
         f"review-{getattr(report, 'case_id', 'case')}-"
         f"{_scope_token()}-{selected_field}"
@@ -2106,7 +2113,7 @@ def main() -> None:
         )
     with tabs[2]:
         st.caption(
-            "Timestamped, append-only human decisions with key reconciliation and evidence-review context."
+            "Decisions for this notice, extraction and register row. Each new action adds a permanent entry."
         )
         _render_audit_log(store, report, record, document)
     with tabs[3]:
