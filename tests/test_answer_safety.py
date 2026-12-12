@@ -170,3 +170,19 @@ def test_inverted_fair_value_question_requires_a_whole_named_holding(question):
     _refuses(_ask(question.replace("Hill plc", "Hill"), inputs, "schedule.csv"))
     _refuses(_ask(question.replace("Hill plc", "Bank"), inputs, "schedule.csv"))
     _refuses(_ask(question[:-1] + " in 1997?", inputs, "schedule.csv"))
+
+
+@pytest.mark.parametrize("qualifier", ["following the revision", "after an adjustment", "after the amendment"])
+def test_amended_terms_need_affirmative_evidence_in_the_same_source(qualifier):
+    query = "When is payment due " + qualifier + "?"
+    original = "Capital Call Notice\nDue Date: 2031-02-18"
+    _refuses(_ask(query, original))
+    _refuses(_ask(query, "An amendment is being considered.\n" + original))
+    revised = "Revised " + original
+    if qualifier == "after an adjustment":
+        _refuses(_ask(query, revised))
+    else:
+        result = _ask(query, revised)
+        assert result.value.isoformat() == "2031-02-18" and result.citation.page == 1
+        _refuses(_ask(query, "Superseded\n" + revised))
+        _refuses(_ask(query.replace("after", "before").replace("following", "before"), revised))

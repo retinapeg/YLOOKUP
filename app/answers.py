@@ -9,7 +9,7 @@ An unknown question, missing selector or disagreement yields an abstention.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, Inexact, localcontext
 from typing import Iterator, Sequence
@@ -36,6 +36,7 @@ class _Question:
     quarter: str = ""
     entity: str = ""
     as_of: date | None = None
+    revised: bool = False
 
 
 def _named_investor(q: str) -> str:
@@ -97,9 +98,20 @@ def _question(question: str) -> _Question | None:
     q = _key(question).strip(" ?.").replace("capital-call", "capital call")
     if not q or contains_untrusted_instruction(q):
         return None
+    # A request for a revised term needs affirmative amendment evidence.
+    # Never interpret a date cutoff or an arithmetic adjustment as a revision.
+    clean = re.sub(
+        r" (?:after|following) (?:the )?(?:amendment|revision)$", "", q,
+    )
+    revised = clean != q
+    if re.search(r"\b(?:amendment|revision|amended|revised)\b", clean):
+        return None
+    q = clean
     subject = _subject(q)
     if not subject:
         return None
+    if revised:
+        subject = replace(subject, revised=True)
     # Strip only the identifiers we will actually verify in the source.
     remaining = q.replace(subject.entity, "", 1) if subject.entity else q
     if subject.entry:
@@ -506,6 +518,12 @@ def _answer(q: _Question, chunk: SourceChunk, item: _Literal) -> GroundedAnswer:
     return GroundedAnswer(kind=kind, value=value, currency=currency, citation=citation)
 
 
+_REVISED_NOTICE = re.compile(
+    r"(?im)^\s*(?:(?:revised|amended) (?:capital call |distribution |drawdown |payment )?notice"
+    r"|(?:amendment|revision) status\s*:\s*(?:current|active))\b"
+)
+
+
 def answer_question(question: str, chunks: Sequence[SourceChunk]) -> GroundedAnswer:
     """Answer from the supplied chunks alone. Rank never resolves a conflict."""
     try:
@@ -520,6 +538,8 @@ def answer_question(question: str, chunks: Sequence[SourceChunk]) -> GroundedAns
         for chunk in chunks:
             if (chunk.is_archived or chunk.is_untrusted_instruction
                     or is_archived_page(chunk.text) or contains_untrusted_instruction(chunk.text)):
+                continue
+            if q.revised and not _REVISED_NOTICE.search(chunk.text):
                 continue
             if chunk.page:
                 answers.extend(_answer(q, chunk, item) for item in _page_values(q, chunk))
