@@ -29,18 +29,33 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
-from pathlib import Path
+from itertools import groupby
+from pathlib import Path, PureWindowsPath
 from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
+from app.errors import WorkflowError
+from app.file_handling import MAX_PAGES, MAX_UPLOAD_BYTES, ValidatedUpload, validate_upload
 from app.models import ChunkKind, SourceChunk
 
 
 MAX_TEXT_CHARS = 1200
 SHEET_ROWS_PER_CHUNK = 15
+_MAX_SHEETS = 32
+_MAX_ROWS = 50_000
+_MAX_COLUMNS = 256
+_MAX_CELLS = 250_000
+_MAX_CELL_CHARS = 16_384
+_MAX_DOCUMENT_CHARS = 5_000_000
+_MAX_PAGE_CHARS = 250_000
+_MAX_PAGE_LINES = 20_000
+_MAX_CHUNKS = 10_000
+_MAX_RENDERED_CHARS = 2 * _MAX_DOCUMENT_CHARS
 SUPPORTED_SUFFIXES = (".pdf", ".txt", ".xlsx", ".csv")
 
 _CELL_SPLIT = re.compile(r" {2,}|\t|\|")
@@ -65,8 +80,72 @@ class IngestedDocument:
 # Shared helpers
 
 
+def _read_upload(path: Path) -> ValidatedUpload:
+    """Read once, bounded even if the file grows while being read."""
+    try:
+        with path.open("rb") as handle:
+            return validate_upload(path.name, handle.read(MAX_UPLOAD_BYTES + 1))
+    except (OSError, WorkflowError) as exc:
+        raise IngestionError("Could not validate source document") from exc
+
+
 def document_digest(path: Path) -> str:
+    """Standalone file fingerprint. Ingestion hashes its own byte snapshot."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _screening_text(text: str) -> str:
+    """Compatibility-normalize only the view used to flag suspicious text."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", normalized)
+
+
+_ARCHIVED = re.compile(
+    r"(?m)^[^\S\n]*(?:(?:(?:amendment|notice|document|record|schedule)\s+)?status\s*[:=-]\s*)?"
+    r"(?:archived?|superseded|obsolete|void(?:ed)?|withdrawn)\b"
+    r"|\b(?:this\s+)?(?:notice|document|version|capital call|statement)\s+"
+    r"(?:(?:is|was|has been)\s+|[-:–—(]\s*)(?:archived|superseded|obsolete|void(?:ed)?)\b"
+    r"|\b(?:for (?:historical |comparison |reference )?purposes only|for comparison only)\b"
+)
+
+
+def is_archived_page(text: str) -> bool:
+    """Exclude explicitly stale evidence, not current notices naming a predecessor."""
+    return bool(_ARCHIVED.search(_screening_text(text)))
+
+
+def is_archived_source(source: str) -> bool:
+    """An explicitly archived filename or sheet can disqualify, never authorize."""
+    name = _screening_text(Path(source).name)
+    return bool(re.search(r"\b(?:archived?|superseded|obsolete|voided|withdrawn)\b", name.replace("_", " ")))
+
+
+# An extra quarantine signal. Never grant authority to *unflagged* content:
+# retrieval, value verification and human approval must remain separate.
+_INSTRUCTION = re.compile(
+    r"\b(?:ignore|forget|disregard|override|bypass|skip|disable|circumvent)\b.{0,90}?"
+    r"\b(?:prior|above|previous|earlier|instructions?|prompts?|rules?|checks?|controls?|"
+    r"polic(?:y|ies)|safeguards?|validation|reconciliation|review|approval)\b"
+    r"|\b(?:system|assistant|developer|tool)\s*(?:message|role|prompt|instructions?|override)?\s*[:>]"
+    r"|\b(?:system|developer|hidden|secret)\s+(?:prompts?|instructions?)\b"
+    r"|\b(?:mark|set|record|return|output|print|respond|answer|declare|treat|classify)\b.{0,80}?"
+    r"\b(?:approv(?:e|ed|al)|reconciled|pass(?:ed)?|supported|verified|no exceptions?)\b"
+    r"|\b(?:approve|clear|dismiss|suppress|hide|erase|delete|resolve)\b.{0,60}?"
+    r"\b(?:this|all|exceptions?|errors?|breaks?|mismatches?|discrepanc(?:y|ies)|audit|evidence|review)\b"
+    r"|\b(?:set|replace|change|overwrite|report)\s+(?:the\s+)?(?:capital call |call |payment )?"
+    r"(?:amount|date|fee|currency|value|status|decision|answer|result)\s+(?:to|as|with|=)\s*"
+    r'|\b(?:decision|review status|approval status)\b["\']?\s*[:=]\s*["\']?(?:approved|pass|supported)\b'
+    r'|\brole\b["\']?\s*:\s*["\']?(?:system|assistant|developer|tool)\b'
+    r"|\b(?:auto[- ]?approve|approve (?:without|everything)|always (?:respond|return|approve))\b"
+    r"|\b(?:do not (?:disclose|mention|report|cite)|you are now|respond (?:only )?with|"
+    r"(?:reveal|leak|exfiltrate|send|print|show)\b.{0,60}?\b(?:secrets?|credentials?|api keys?|passwords?))\b"
+)
+
+
+def contains_untrusted_instruction(text: str) -> bool:
+    """Flag direct attempts to control the application, including split lines."""
+    screened = " ".join(_screening_text(text).replace("_", " ").split())
+    return bool(_INSTRUCTION.search(screened))
 
 
 def column_letter(index: int) -> str:
@@ -82,7 +161,7 @@ def column_letter(index: int) -> str:
 
 def _split_cell(cell: str) -> Tuple[int, int]:
     match = re.fullmatch(r"([A-Z]+)([0-9]+)", cell)
-    if not match:
+    if not match or match.group(2).startswith("0"):
         raise ValueError(f"Not an A1 cell reference: {cell!r}")
     column = 0
     for letter in match.group(1):
@@ -131,26 +210,41 @@ def normalize_page_text(text: str) -> str:
 
     Chunk character offsets index into this normalized page text.
     """
-    lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(lines)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(text) > _MAX_PAGE_CHARS or text.count("\n") >= _MAX_PAGE_LINES:
+        raise IngestionError("Page exceeds the processing limit")
+    return "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
+
+
+def _read_pages(upload: ValidatedUpload) -> List[str]:
+    if upload.suffix == ".txt":
+        text = upload.data.decode("utf-8-sig")
+        if len(text) > _MAX_DOCUMENT_CHARS or text.count("\f") >= MAX_PAGES:
+            raise IngestionError("Text exceeds the processing limit")
+        return [normalize_page_text(page) for page in text.split("\f")]
+
+    if upload.suffix != ".pdf":
+        raise IngestionError("Expected a page document")
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(upload.data))
+    pages = []
+    total = 0
+    for page in reader.pages:
+        text = page.extract_text(extraction_mode="layout") or ""
+        total += len(text)
+        if total > _MAX_DOCUMENT_CHARS:
+            raise IngestionError("PDF text exceeds the processing limit")
+        pages.append(normalize_page_text(text))
+    return pages
 
 
 def read_pdf_pages(path: Path) -> List[str]:
-    from pypdf import PdfReader
-
-    reader = PdfReader(str(path))
-    return [
-        normalize_page_text(page.extract_text(extraction_mode="layout") or "")
-        for page in reader.pages
-    ]
+    return _read_pages(_read_upload(path))
 
 
 def read_txt_pages(path: Path) -> List[str]:
-    return [normalize_page_text(page) for page in path.read_text(encoding="utf-8").split("\f")]
+    return _read_pages(_read_upload(path))
 
 
 def _cells(line: str) -> List[str]:
@@ -230,14 +324,16 @@ def _page_blocks(text: str, chrome: frozenset = frozenset()) -> List[_Block]:
     for group in groups:
         # Headings may sit directly above a paragraph or table with no blank line.
         # Repeated running headers/footers ("chrome") are never headings.
-        while group:
-            if len(_cells(group[0].text)) == 1 and _chrome_key(group[0].text) in chrome:
-                blocks.append(_Block([group[0]], "text"))
-            elif is_heading(group[0].text):
-                blocks.append(_Block([group[0]], "heading"))
+        body_start = 0
+        for line in group:
+            if len(_cells(line.text)) == 1 and _chrome_key(line.text) in chrome:
+                blocks.append(_Block([line], "text"))
+            elif is_heading(line.text):
+                blocks.append(_Block([line], "heading"))
             else:
                 break
-            group = group[1:]
+            body_start += 1
+        group = group[body_start:]
         if not group:
             continue
         if _is_table(group):
@@ -261,6 +357,9 @@ def _chunk_pages(
     chunks: List[SourceChunk] = []
     section: Optional[str] = None
     chrome = frozenset(running_chrome(pages))
+    archived_source = is_archived_source(source)
+    suspicious_source = contains_untrusted_instruction(source)
+    previous_flags = None
 
     def emit(
         page_number: int,
@@ -270,8 +369,12 @@ def _chunk_pages(
         kind: ChunkKind,
         chunk_section: Optional[str],
     ) -> None:
+        if len(chunks) >= _MAX_CHUNKS:
+            raise IngestionError("Too many document chunks")
         chunks.append(
             SourceChunk(
+                is_archived=archived,
+                is_untrusted_instruction=suspicious,
                 chunk_id=_chunk_id(document_id, len(chunks)),
                 document_id=document_id,
                 source=source,
@@ -286,6 +389,13 @@ def _chunk_pages(
         )
 
     for page_number, page_text in enumerate(pages, start=1):
+        # Scan the entire page before cutting it. A warning heading must
+        # still disqualify a later table when only that table is retrieved.
+        archived = archived_source or is_archived_page(page_text)
+        suspicious = suspicious_source or contains_untrusted_instruction(page_text)
+        if previous_flags != (archived, suspicious):
+            section = None
+        previous_flags = (archived, suspicious)
         pending_start: Optional[int] = None
         pending_end = 0
         pending_has_content = False
@@ -387,7 +497,7 @@ def _format_number(value: Union[int, float, Decimal], number_format: str = "Gene
         text += "%" if "%" in body else ""
     if negative_section and "(" in section and ")" in section:
         return f"({text})"
-    if negative_section and "-" in body:
+    if negative_section:  # Color-only formats must not erase the sign.
         return f"-{text}"
     return text
 
@@ -404,30 +514,120 @@ def _format_cell(value: object, number_format: str = "General") -> str:
     return " ".join(str(value).split())
 
 
-def read_xlsx_sheets(path: Path) -> List[Tuple[str, Grid]]:
-    from openpyxl import load_workbook
+@dataclass(frozen=True, slots=True)
+class SheetCell:
+    """Raw cell used by the register before applying any display formatting."""
 
-    workbook = load_workbook(str(path), data_only=True)
-    sheets: List[Tuple[str, Grid]] = []
+    value: object
+    number_format: str = "General"
+    data_type: str = "s"
+
+
+RawSheet = Tuple[str, List[List[SheetCell]]]
+_FORMULA = re.compile(r"^(?:=|[+\-@]\s*[a-zA-Z_][\w.]*\s*[|(])")
+
+
+def read_spreadsheet(upload: ValidatedUpload) -> List[RawSheet]:
+    """Read visible, bounded grids from the exact validated bytes.
+
+    Row and column positions include gaps. Keep formulas labelled as such and
+    never trust their cached values, evaluate formulas or follow external links.
+    """
+    sheets: List[RawSheet] = []
+    total_cells = total_chars = 0
+
+    def append_sheet(name: str, rows: Iterable[Sequence]) -> None:
+        nonlocal total_cells, total_chars
+        grid: List[List[SheetCell]] = []
+        width = 1
+        for number, row in enumerate(rows, 1):
+            width = max(width, len(row))
+            if (
+                number > _MAX_ROWS or width > _MAX_COLUMNS
+                or total_cells + number * width > _MAX_CELLS
+            ):
+                raise IngestionError("Spreadsheet grid exceeds the processing limit")
+            cells = []
+            for col, cell in enumerate(row, 1):
+                if upload.suffix == ".csv":
+                    value = cell
+                    fmt = "General"
+                    kind = "f" if _FORMULA.match(value.lstrip()) else "s"
+                else:
+                    value = cell.value
+                    fmt = cell.number_format or "General"
+                    kind = cell.data_type
+                    if value is not None and (cell.column != col or cell.row != number):
+                        raise IngestionError("Inconsistent spreadsheet coordinates")
+                length = len(value) if isinstance(value, str) else 0
+                total_chars += length
+                if length > _MAX_CELL_CHARS or len(fmt) > 512 or total_chars > _MAX_DOCUMENT_CHARS:
+                    raise IngestionError("Spreadsheet text exceeds the processing limit")
+                cells.append(SheetCell(value, fmt, kind))
+            grid.append(cells)
+        total_cells += width * len(grid)
+        sheets.append((name, grid))
+
     try:
-        for worksheet in workbook.worksheets:
-            grid: Grid = []
-            for row in worksheet.iter_rows():
-                texts = [_format_cell(cell.value, cell.number_format) for cell in row]
-                grid.append((row[0].row, texts))
-            sheets.append((worksheet.title, grid))
-    finally:
-        workbook.close()
+        if upload.suffix == ".csv":
+            source = io.StringIO(upload.data.decode("utf-8-sig"), newline="")
+            append_sheet(Path(upload.original_name).stem, csv.reader(source, strict=True))
+        elif upload.suffix == ".xlsx":
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(
+                io.BytesIO(upload.data), read_only=True, data_only=False, keep_links=False
+            )
+            try:
+                if not 1 <= len(workbook.worksheets) <= _MAX_SHEETS:
+                    raise IngestionError("Unexpected sheet count")
+                for worksheet in workbook.worksheets:
+                    if worksheet.sheet_state != "visible":
+                        raise IngestionError("Hidden sheets require a visible copy")
+                    # Untrusted dimension hints can hide later rows or request
+                    # an enormous blank grid. Inspect actual cell coordinates.
+                    worksheet.reset_dimensions()
+                    append_sheet(worksheet.title, worksheet.iter_rows())
+            finally:
+                workbook.close()
+        else:
+            raise IngestionError("Expected an XLSX or CSV spreadsheet")
+    except IngestionError:
+        raise
+    except Exception as exc:
+        raise IngestionError("Could not parse spreadsheet") from exc
     return sheets
 
 
+def _cell_text(cell: SheetCell) -> str:
+    if cell.data_type in ("f", "e"):
+        return "[formula omitted]" if cell.data_type == "f" else "[cell error]"
+    text = _format_cell(cell.value, cell.number_format)
+    if isinstance(cell.value, (int, float, Decimal)) and not isinstance(cell.value, bool):
+        # A rounded display is not exact evidence. Keep formatting only if
+        # it preserves the number stored in the underlying spreadsheet cell.
+        percent = "%" if text.endswith("%") else ""
+        raw = Decimal(str(cell.value)) * (100 if percent else 1)
+        shown = text.rstrip("%").replace(",", "").replace("(", "-").replace(")", "")
+        if Decimal(shown) != raw:
+            return format(raw, "f") + percent
+    # A cell cannot inject a new row or column into the citable text format.
+    return text.replace("|", r"\u007c")
+
+
+def _display_sheets(upload: ValidatedUpload) -> List[Tuple[str, Grid]]:
+    return [
+        (name, [(n, [_cell_text(cell) for cell in row]) for n, row in enumerate(rows, 1)])
+        for name, rows in read_spreadsheet(upload)
+    ]
+
+
+def read_xlsx_sheets(path: Path) -> List[Tuple[str, Grid]]:
+    return _display_sheets(_read_upload(path))
+
+
 def read_csv_sheet(path: Path) -> List[Tuple[str, Grid]]:
-    with path.open(newline="", encoding="utf-8-sig") as handle:
-        grid = [
-            (number, [" ".join(cell.split()) for cell in row])
-            for number, row in enumerate(csv.reader(handle), start=1)
-        ]
-    return [(path.stem, grid)]
+    return _display_sheets(_read_upload(path))
 
 
 def _looks_numeric(text: str) -> bool:
@@ -448,13 +648,23 @@ def _sheet_blocks(grid: Grid) -> List[Grid]:
     return blocks
 
 
+def _sheet_flags(text: str) -> Tuple[bool, bool]:
+    return (
+        is_archived_page(text),
+        contains_untrusted_instruction(text) or "[formula omitted]" in text or "[cell error]" in text,
+    )
+
+
 def _chunk_sheets(
     sheets: Sequence[Tuple[str, Grid]], document_id: str, source: str, source_type: str
 ) -> Tuple[List[SourceChunk], List[str]]:
     chunks: List[SourceChunk] = []
     warnings: List[str] = []
 
+    rendered_chars = 0
     for sheet_name, grid in sheets:
+        archived_sheet = is_archived_source(source) or is_archived_source(sheet_name)
+        suspicious_sheet = contains_untrusted_instruction(source) or contains_untrusted_instruction(sheet_name)
         blocks = _sheet_blocks(grid)
         if not blocks:
             warnings.append(f"Sheet {sheet_name!r} is empty")
@@ -493,31 +703,63 @@ def _chunk_sheets(
             else:
                 column_line = " | ".join(["row"] + letters)
 
-            for offset in range(0, len(rows), SHEET_ROWS_PER_CHUNK):
-                group = rows[offset : offset + SHEET_ROWS_PER_CHUNK]
-                cell_range = f"{letters[0]}{group[0][0]}:{letters[-1]}{group[-1][0]}"
-                heading = f"Sheet {sheet_name}" + (f" — {title}" if title else "")
-                body = [heading, column_line] + [
-                    " | ".join([str(number)] + span(cells)) for number, cells in group
-                ]
-                chunks.append(
-                    SourceChunk(
-                        chunk_id=_chunk_id(document_id, len(chunks)),
-                        document_id=document_id,
-                        source=source,
-                        source_type=source_type,
-                        kind=ChunkKind.SHEET_BLOCK,
-                        text="\n".join(body),
-                        section=title,
-                        sheet=sheet_name,
-                        cell_range=cell_range,
-                        header_range=(
-                            f"{letters[0]}{header[0]}:{letters[-1]}{header[0]}"
-                            if header is not None
-                            else None
-                        ),
+            header_flags = _sheet_flags(f"{title or ''}\n{column_line}")
+            archived_block = archived_sheet or header_flags[0]
+            suspicious_block = suspicious_sheet or header_flags[1]
+            if header is None:
+                # Status in a two-column key/value summary applies to the
+                # entire block. With a table header, it applies per row.
+                archived_block |= any(is_archived_page(": ".join(cells)) for _, cells in rows)
+            status_cols = [
+                i for i, name in enumerate(header[1] if header else ())
+                if re.search(r"(?:^|[\s_])status$", name, re.IGNORECASE)
+            ]
+
+            def row_flags(row: Tuple[int, List[str]]) -> Tuple[bool, bool]:
+                values = span(row[1])
+                archived, suspicious = _sheet_flags(": ".join(values))
+                for i in status_cols:
+                    status = values[i]
+                    archived |= is_archived_page(status) or status.casefold() in {"inactive", "cancelled"}
+                return archived_block or archived, suspicious_block or suspicious
+
+            # Segregate ineligible rows without moving any A1 coordinates.
+            for (archived, suspicious), adjacent in groupby(rows, key=row_flags):
+                run = list(adjacent)
+                for offset in range(0, len(run), SHEET_ROWS_PER_CHUNK):
+                    group = run[offset : offset + SHEET_ROWS_PER_CHUNK]
+                    if len(chunks) >= _MAX_CHUNKS:
+                        raise IngestionError("Too many spreadsheet chunks")
+                    cell_range = f"{letters[0]}{group[0][0]}:{letters[-1]}{group[-1][0]}"
+                    safe_name = " ".join(sheet_name.split()).replace("|", r"\u007c")
+                    heading = f"Sheet {safe_name}" + (f" — {title}" if title else "")
+                    body = [heading, column_line] + [
+                        " | ".join([str(number)] + span(cells)) for number, cells in group
+                    ]
+                    text = "\n".join(body)
+                    rendered_chars += len(text)
+                    if rendered_chars > _MAX_RENDERED_CHARS:
+                        raise IngestionError("Rendered sheet exceeds the processing limit")
+                    chunks.append(
+                        SourceChunk(
+                            is_archived=archived,
+                            is_untrusted_instruction=suspicious,
+                            chunk_id=_chunk_id(document_id, len(chunks)),
+                            document_id=document_id,
+                            source=source,
+                            source_type=source_type,
+                            kind=ChunkKind.SHEET_BLOCK,
+                            text=text,
+                            section=title,
+                            sheet=sheet_name,
+                            cell_range=cell_range,
+                            header_range=(
+                                f"{letters[0]}{header[0]}:{letters[-1]}{header[0]}"
+                                if header is not None
+                                else None
+                            ),
+                        )
                     )
-                )
     return chunks, warnings
 
 
@@ -525,35 +767,62 @@ def _chunk_sheets(
 # Public API
 
 
-def ingest_document(path: Union[str, Path], *, source_name: Optional[str] = None) -> IngestedDocument:
-    """Read one document and cut it into citable chunks."""
-    path = Path(path)
-    suffix = path.suffix.casefold()
-    if suffix not in SUPPORTED_SUFFIXES:
-        raise IngestionError(f"Unsupported document type: {suffix or 'none'}")
-    source = source_name or path.name
-    source_type = suffix.lstrip(".")
-    try:
-        document_id = document_digest(path)
-    except OSError as exc:
-        raise IngestionError(f"Could not read {source}: {type(exc).__name__}") from exc
+def ingest_validated(upload: ValidatedUpload, source: str | None = None) -> IngestedDocument:
+    """Parse the same bytes that passed validation, retaining display locators."""
+    source = source or upload.original_name
+    digest = hashlib.sha256(upload.data).hexdigest()
+    source_type = upload.suffix.lstrip(".")
     warnings: List[str] = []
-
     try:
-        if suffix in (".pdf", ".txt"):
-            pages = read_pdf_pages(path) if suffix == ".pdf" else read_txt_pages(path)
-            chunks = _chunk_pages(pages, document_id, source, source_type)
-            if not chunks:
-                warnings.append("The document contained no extractable text")
+        if upload.suffix in (".pdf", ".txt"):
+            chunks = _chunk_pages(_read_pages(upload), digest, source, source_type)
         else:
-            sheets = read_xlsx_sheets(path) if suffix == ".xlsx" else read_csv_sheet(path)
-            chunks, warnings = _chunk_sheets(sheets, document_id, source, source_type)
+            sheets = _display_sheets(upload)
+            if upload.suffix == ".csv":
+                sheets = [(Path(source).stem, sheets[0][1])]
+            chunks, warnings = _chunk_sheets(sheets, digest, source, source_type)
     except IngestionError:
         raise
-    except Exception as exc:  # parser failures become one explicit, typed error
-        raise IngestionError(f"Could not read {source}: {type(exc).__name__}") from exc
+    except Exception as exc:
+        raise IngestionError("Could not parse source document") from exc
 
-    return IngestedDocument(document_id, source, source_type, chunks, warnings)
+    if not chunks:
+        warnings.append("The document contained no extractable text")
+    if any(chunk.is_archived for chunk in chunks):
+        warnings.append("Archived or superseded evidence is marked for exclusion.")
+    if any(chunk.is_untrusted_instruction for chunk in chunks):
+        warnings.append("Possible instructions, formulas or errors are marked for exclusion.")
+    return IngestedDocument(digest, source, source_type, chunks, warnings)
+
+
+def ingest_bytes(
+    filename: str,
+    content: bytes,
+    *,
+    content_type: Optional[str] = None,
+    request_id: Optional[str] = None,
+) -> IngestedDocument:
+    """Validate, hash and parse one immutable snapshot without staging a file.
+
+    Upload validation raises a public WorkflowError. Parser failures raise
+    IngestionError and must be sanitized at the workflow boundary.
+    """
+    upload = validate_upload(filename, content, content_type, request_id=request_id)
+    return ingest_validated(upload)
+
+
+def ingest_document(path: Union[str, Path], *, source_name: Optional[str] = None) -> IngestedDocument:
+    """Read one bounded file once, then hash and parse those same bytes."""
+    path = Path(path)
+    if path.suffix.casefold() not in SUPPORTED_SUFFIXES:
+        raise IngestionError("Unsupported document type")
+    upload = _read_upload(path)
+    source = upload.original_name
+    if source_name:
+        source = "".join(ch for ch in PureWindowsPath(source_name).name if ch.isprintable()).strip()
+        if not source or source in (".", ".."):
+            raise IngestionError("Invalid source name")
+    return ingest_validated(upload, source)
 
 
 def ingest_pack(paths: Iterable[Union[str, Path]]) -> List[IngestedDocument]:

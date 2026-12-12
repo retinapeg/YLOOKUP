@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -111,6 +111,10 @@ class ExtractedField(DomainModel):
     extractor: Optional[str] = Field(default=None, min_length=1)
     timestamp: Optional[datetime] = None
     abstention_reason: Optional[str] = Field(default=None, min_length=1)
+    document_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    chunk_id: Optional[str] = Field(default=None, min_length=1)
+    char_start: Optional[int] = Field(default=None, ge=0)
+    char_end: Optional[int] = Field(default=None, gt=0)
 
     @field_validator("timestamp")
     @classmethod
@@ -123,6 +127,12 @@ class ExtractedField(DomainModel):
 
     @model_validator(mode="after")
     def require_coherent_locator(self) -> "ExtractedField":
+        if self.chunk_id and not self.document_id:
+            raise ValueError("a chunk must identify its source document")
+        if self.char_start is not None or self.char_end is not None:
+            if (self.page is None or self.char_start is None or self.char_end is None
+                    or self.char_start >= self.char_end):
+                raise ValueError("evidence spans require a page and ordered offsets")
         if self.cell is not None and self.sheet is None:
             raise ValueError("cell requires a workbook sheet")
         if self.page is not None and (self.sheet is not None or self.cell is not None):
@@ -139,6 +149,9 @@ class ExtractedDocument(DomainModel):
     fields: Dict[str, ExtractedField] = Field(default_factory=dict)
     extraction_method: ExtractionMethod = ExtractionMethod.DETERMINISTIC
     warnings: List[str] = Field(default_factory=list)
+    # Ranked IDs per field. The immutable chunks remain in the package index.
+    retrieval: Optional[Dict[str, List[str]]] = None
+    requires_source_review: bool = False
 
     def value_for(self, field_name: str) -> FieldValue:
         extracted = self.fields.get(field_name)
@@ -183,6 +196,7 @@ class ReconciliationReport(DomainModel):
     source_document: str
     document_type: DocumentType
     overall_status: ReconciliationStatus
+    requires_source_review: bool = False
     results: List[ReconciliationItem]
     counts: Dict[str, int]
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -204,6 +218,11 @@ class AuditEvent(DomainModel):
     document_id: str = Field(default="unspecified", min_length=1)
     source_document: Optional[str] = None
     source_location: Optional[str] = None
+    source_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    register_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    register_location: Optional[str] = Field(default=None, min_length=1)
+    evidence_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    chunk_id: Optional[str] = Field(default=None, min_length=1)
     field: str = Field(min_length=1)
     expected_value: Optional[str] = None
     observed_value: Optional[str] = None
@@ -266,6 +285,10 @@ class SourceChunk(DomainModel):
     repeated header row is named separately in ``header_range``.
     """
 
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=False)
+
+    is_archived: bool = False
+    is_untrusted_instruction: bool = False
     chunk_id: str = Field(min_length=1)
     document_id: str = Field(min_length=64, max_length=64)
     source: str = Field(min_length=1)
@@ -312,3 +335,71 @@ class SourceChunk(DomainModel):
             label = f"{self.source} p.{self.page}"
             return f"{label} §{self.section}" if self.section else label
         return f"{self.source} [{self.sheet}!{self.cell_range}]"
+
+
+class AnswerCitation(DomainModel):
+    """Verbatim support, scoped to one immutable chunk and one source location."""
+
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=False)
+
+    document_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    chunk_id: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    quote: str = Field(min_length=1)
+    page: Optional[int] = Field(default=None, ge=1)
+    char_start: Optional[int] = Field(default=None, ge=0)
+    char_end: Optional[int] = Field(default=None, gt=0)
+    sheet: Optional[str] = Field(default=None, min_length=1)
+    cell: Optional[str] = Field(default=None, pattern=r"^[A-Z]+[1-9][0-9]*$")
+
+    @model_validator(mode="after")
+    def validate_location(self) -> "AnswerCitation":
+        if not self.quote.strip():
+            raise ValueError("citations require a nonempty quotation")
+        if self.page is None:
+            if not self.sheet or not self.cell:
+                raise ValueError("spreadsheet citations require a sheet and cell")
+            if self.char_start is not None or self.char_end is not None:
+                raise ValueError("a spreadsheet citation cannot have page offsets")
+        elif self.sheet or self.cell:
+            raise ValueError("a page citation cannot have a sheet or cell")
+        elif self.char_start is not None or self.char_end is not None:
+            if (self.char_start is None or self.char_end is None
+                    or self.char_end - self.char_start != len(self.quote)):
+                raise ValueError("citation offsets must span the quotation")
+        return self
+
+    def location(self) -> str:
+        if self.page is not None:
+            return f"{self.source} · p. {self.page}"
+        return f"{self.source} · {self.sheet}!{self.cell}"
+
+
+class GroundedAnswer(DomainModel):
+    """One literal fact or an explicit refusal. Neither can authorize a decision."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Optional[Literal["money", "date", "percent", "multiple", "text"]] = None
+    value: FieldValue = None
+    currency: Optional[str] = Field(default=None, pattern=r"^[A-Z]{3}$")
+    citation: Optional[AnswerCitation] = None
+    abstention_reason: Optional[str] = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def require_support(self) -> "GroundedAnswer":
+        if self.value is None:
+            if not self.abstention_reason or self.kind or self.citation or self.currency:
+                raise ValueError("an abstention requires only a reason")
+        elif not self.kind or not self.citation or self.abstention_reason:
+            raise ValueError("each answer requires a kind and a citation")
+        elif self.kind in {"money", "percent", "multiple"}:
+            if not isinstance(self.value, Decimal) or not self.value.is_finite():
+                raise ValueError("numeric facts require finite Decimal values")
+        elif self.kind == "date" and not isinstance(self.value, date):
+            raise ValueError("expected a date")
+        elif self.kind == "text" and not (isinstance(self.value, str) and self.value):
+            raise ValueError("expected text")
+        if self.currency and self.kind != "money":
+            raise ValueError("only monetary answers carry currency")
+        return self

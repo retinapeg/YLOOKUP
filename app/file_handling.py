@@ -26,6 +26,8 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 _MAX_XLSX_MEMBERS = 5_000
 _MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+_MAX_XLSX_XML_BYTES = 16 * 1024 * 1024
+MAX_PAGES = 500
 _ALLOWED_MIME_TYPES: Mapping[str, frozenset[str]] = {
     ".pdf": frozenset(
         {
@@ -35,6 +37,9 @@ _ALLOWED_MIME_TYPES: Mapping[str, frozenset[str]] = {
         }
     ),
     ".txt": frozenset({"text/plain", "application/octet-stream"}),
+    ".csv": frozenset(
+        {"text/csv", "application/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"}
+    ),
     ".xlsx": frozenset(
         {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -116,8 +121,8 @@ def _validate_pdf(data: bytes, *, request_id: str) -> None:
         reader = PdfReader(io.BytesIO(data), strict=False)
         if reader.is_encrypted and reader.decrypt("") == 0:
             raise ValueError("password-protected PDF")
-        if len(reader.pages) < 1:
-            raise ValueError("PDF has no pages")
+        if not 1 <= len(reader.pages) <= MAX_PAGES:
+            raise ValueError("unexpected PDF page count")
     except Exception as exc:
         raise _public_error(
             WorkflowErrorCode.MALFORMED_PDF,
@@ -131,6 +136,46 @@ def _xml_root(archive: zipfile.ZipFile, member: str) -> ElementTree.Element:
 
 def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
+
+
+def _validate_sheet(archive: zipfile.ZipFile, member: str) -> None:
+    """Reject hidden data and conflicting coordinates before parser coercion.
+
+    Worksheet readers may silently overwrite duplicate cells or omit rows
+    whose indexes go backwards. Neither provides a unique citable location.
+    """
+    row = 0
+    column = 0
+    with archive.open(member) as source:
+        elements = ElementTree.iterparse(source, events=("start", "end"))
+        if _local_name(next(elements)[1].tag) != "worksheet":
+            raise ValueError("invalid XLSX worksheet XML")
+        for event, node in elements:
+            if event == "end":
+                node.clear()
+                continue
+            tag = _local_name(node.tag)
+            if tag in ("row", "col") and node.get("hidden", "0").casefold() in ("1", "true"):
+                raise ValueError("hidden spreadsheet data")
+            if tag == "row":
+                number = int(node.get("r", str(row + 1)))
+                if number <= row:
+                    raise ValueError("inconsistent row positions")
+                row, column = number, 0
+            elif tag == "c":
+                # Cell references may be omitted for contiguous columns.
+                if "r" not in node.attrib:
+                    column += 1
+                    continue
+                coord = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", node.get("r"))
+                if coord is None or int(coord[2]) != row:
+                    raise ValueError("invalid cell reference")
+                number = 0
+                for letter in coord[1]:
+                    number = number * 26 + ord(letter) - ord("A") + 1
+                if number <= column:
+                    raise ValueError("inconsistent column positions")
+                column = number
 
 
 def _validate_xlsx(data: bytes, *, request_id: str) -> None:
@@ -158,6 +203,18 @@ def _validate_xlsx(data: bytes, *, request_id: str) -> None:
                 raise ValueError("encrypted XLSX member")
             if sum(entry.file_size for entry in entries) > _MAX_XLSX_UNCOMPRESSED_BYTES:
                 raise ValueError("XLSX expands beyond the processing limit")
+            for entry in entries:
+                name = entry.filename.casefold()
+                if name.endswith("vbaproject.bin") or name.startswith("xl/externallinks/"):
+                    raise ValueError("active workbook content is unsupported")
+                if name.endswith((".xml", ".rels")):
+                    if entry.file_size > _MAX_XLSX_XML_BYTES:
+                        raise ValueError("workbook XML exceeds the processing limit")
+                    # Also catch UTF-16/32 declarations. Workbook parts need no
+                    # external resources or custom entity expansion.
+                    xml = archive.read(entry).replace(b"\x00", b"")
+                    if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
+                        raise ValueError("workbook XML declarations are unsupported")
             if archive.testzip() is not None:
                 raise ValueError("XLSX checksum failure")
 
@@ -175,22 +232,31 @@ def _validate_xlsx(data: bytes, *, request_id: str) -> None:
             content_types = _xml_root(archive, "[Content_Types].xml")
             relationships = _xml_root(archive, "_rels/.rels")
             workbook = _xml_root(archive, "xl/workbook.xml")
-            worksheet = _xml_root(archive, worksheet_names[0])
+            for sheet in worksheet_names:
+                _validate_sheet(archive, sheet)
             if _local_name(content_types.tag) != "Types":
                 raise ValueError("invalid XLSX content types")
             if _local_name(relationships.tag) != "Relationships":
                 raise ValueError("invalid XLSX package relationships")
             if _local_name(workbook.tag) != "workbook":
                 raise ValueError("invalid XLSX workbook XML")
-            if _local_name(worksheet.tag) != "worksheet":
-                raise ValueError("invalid XLSX worksheet XML")
 
             workbook_declarations = [
                 element
                 for element in content_types
-                if element.attrib.get("PartName") == "/xl/workbook.xml"
+                if _local_name(element.tag) == "Override"
+                and element.attrib.get("PartName") == "/xl/workbook.xml"
             ]
-            if not workbook_declarations or not any(
+            # OPC permits a default content type by extension. This is how
+            # the bundled LP registers declare the workbook, with overrides
+            # for every other part. A specific override always takes priority.
+            if not workbook_declarations:
+                workbook_declarations = [
+                    element for element in content_types
+                    if _local_name(element.tag) == "Default"
+                    and element.attrib.get("Extension", "").casefold() == "xml"
+                ]
+            if len(workbook_declarations) != 1 or not any(
                 element.attrib.get("ContentType")
                 == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
                 for element in workbook_declarations
@@ -198,16 +264,9 @@ def _validate_xlsx(data: bytes, *, request_id: str) -> None:
                 raise ValueError("XLSX workbook content type is invalid")
     except WorkflowError:
         raise
-    except (
-        ElementTree.ParseError,
-        KeyError,
-        NotImplementedError,
-        OSError,
-        RuntimeError,
-        ValueError,
-        zipfile.BadZipFile,
-        zipfile.LargeZipFile,
-    ) as exc:
+    except Exception as exc:
+        # XML, compression and ZIP decoders surface different exception
+        # families. Keep their details out of user-visible failure messages.
         raise _public_error(
             WorkflowErrorCode.MALFORMED_XLSX,
             request_id,
@@ -332,6 +391,7 @@ def temporary_upload(
 __all__ = [
     "ALLOWED_SUFFIXES",
     "MAX_UPLOAD_BYTES",
+    "MAX_PAGES",
     "ValidatedUpload",
     "temporary_upload",
     "validate_upload",
