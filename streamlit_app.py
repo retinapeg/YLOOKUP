@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import html
 import hashlib
-import inspect
+import re
 import io
 import json
 import os
 from collections.abc import Mapping
-from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -18,8 +17,16 @@ import streamlit as st
 
 from app.errors import WorkflowError, WorkflowErrorCode, WorkflowStage
 from app.evals import EvaluationConfig, run_evaluation
-from app.extraction import OpenAICompatibleExtractor, extract_document
-from app.file_handling import temporary_upload, validate_upload
+from app.ask import AnswerResult, answer_text, ask, local_index
+from app.extraction import (
+    OpenAICompatibleExtractor, extract_document,
+    extract_indexed_document,
+)
+from app.ingestion import IngestedDocument, ingest_bytes, ingest_validated
+from app.normalization import format_amount
+from app.register import RegisterRow, parse_register
+from app.retrieval import FastEmbedEmbedder, HybridIndex
+from app.file_handling import validate_upload
 from app.models import AuditEvent, ReviewDecision
 from app.observability import new_request_id, observe_workflow_stage
 from app.reconciliation import reconcile_document
@@ -27,7 +34,6 @@ from app.review import OpenAICompatibleEvidenceReviewer, review_reconciliation
 from app.sample_data import (
     DEMO_FILES,
     DEMO_RECORD_FILES,
-    DEMO_REGISTER_CELLS,
     DEMO_REGISTER_FILES,
     load_fund_record,
 )
@@ -77,163 +83,8 @@ st.set_page_config(
 
 
 def _css() -> None:
-    st.markdown(
-        """
-        <style>
-        :root {
-          --ink: #17211d;
-          --muted: #63716c;
-          --line: #d8e0dc;
-          --line-strong: #c4cfca;
-          --surface: #ffffff;
-          --wash: #f4f6f5;
-          --forest: #153b32;
-          --forest-2: #215a4c;
-          --green: #17634f;
-          --green-soft: #e8f3ee;
-          --amber: #8d570f;
-          --amber-soft: #fff2dc;
-          --red: #a2352e;
-          --red-soft: #fbe8e6;
-          --violet: #65508e;
-          --violet-soft: #f1ecfa;
-          --slate-soft: #edf1ef;
-        }
-        .stApp { background: var(--wash); color: var(--ink); }
-        .block-container { max-width: 1680px; padding: 1.4rem 2rem 3rem; }
-        header[data-testid="stHeader"] { background: transparent; }
-        #MainMenu, footer { visibility: hidden; }
-        html, body, [class*="st-"] { font-size: 16px; }
-        h1, h2, h3, h4 { color: var(--ink); letter-spacing: -.02em; }
-
-        [data-testid="stSidebar"] { background: #112d26; border-right: 0; }
-        [data-testid="stSidebar"] * { color: #f4f7f5; }
-        [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {
-          background: rgba(255,255,255,.06); border: 1px dashed rgba(255,255,255,.28);
-        }
-        [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] small,
-        [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] span {
-          color: #cbd8d3 !important;
-        }
-        [data-testid="stSidebar"] .stButton button {
-          background: #f0f5f3; color: #173c32; border: 0;
-        }
-
-        .masthead {
-          display:flex; justify-content:space-between; align-items:center; gap:2rem;
-          padding:1.2rem 1.35rem; margin-bottom:1rem; background:var(--forest);
-          color:white; border-radius:5px; border:1px solid #0e3028;
-        }
-        .masthead h1 { color:white; font-size:1.72rem; line-height:1.15; margin:0 0 .28rem; }
-        .masthead p { color:#d7e4df; font-size:.96rem; line-height:1.45; margin:0; }
-        .masthead-meta { color:#a8c8bd; text-transform:uppercase; font-size:.72rem; font-weight:750; letter-spacing:.11em; white-space:nowrap; }
-        .toolbar-meta { color:var(--muted); font-size:.8rem; line-height:1.35; padding-top:.42rem; }
-        .toolbar-meta strong { color:var(--ink); }
-
-        .control-flow { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.45rem; margin:0 0 1rem; }
-        .flow-step { position:relative; background:white; border:1px solid var(--line); border-radius:4px; padding:.58rem .66rem; min-height:68px; }
-        .flow-step:not(:last-child)::after { content:"→"; position:absolute; right:-.34rem; top:1.3rem; z-index:2; color:#789087; font-weight:800; }
-        .flow-number { color:var(--green); font-size:.62rem; font-weight:850; letter-spacing:.09em; }
-        .flow-title { color:var(--ink); font-size:.78rem; font-weight:760; margin-top:.12rem; }
-        .flow-note { color:var(--muted); font-size:.67rem; line-height:1.25; margin-top:.08rem; }
-
-        .section-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:1rem; margin:1.35rem 0 .68rem; }
-        .section-heading h2 { font-size:1.14rem; margin:0; }
-        .section-heading span { font-size:.72rem; color:var(--muted); letter-spacing:.07em; text-transform:uppercase; }
-        .case-strip {
-          display:flex; justify-content:space-between; gap:1rem; align-items:center;
-          background:white; border:1px solid var(--line); border-left:4px solid var(--red);
-          border-radius:5px; padding:.72rem .95rem; margin:.9rem 0;
-        }
-        .case-strip.pass { border-left-color:var(--green); }
-        .case-strip .case-name { font-size:.88rem; font-weight:760; color:var(--ink); }
-        .case-strip .case-meta { font-size:.77rem; color:var(--muted); margin-top:.1rem; }
-        .break-card { background:#fff; border:1px solid #e2b7b2; border-left:5px solid var(--red); border-radius:5px; padding:1rem 1.1rem; margin:.75rem 0 1rem; }
-        .break-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
-        .break-kicker { color:var(--red); font-size:.7rem; font-weight:850; letter-spacing:.09em; }
-        .break-title { color:var(--ink); font-size:1.18rem; font-weight:790; margin-top:.15rem; }
-        .break-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem; margin:.8rem 0 .65rem; }
-        .break-cell { background:#fbf7f6; border:1px solid #ecd8d5; border-radius:4px; padding:.72rem .8rem; }
-        .break-label { color:var(--muted); font-size:.66rem; font-weight:780; letter-spacing:.07em; text-transform:uppercase; }
-        .break-value { color:var(--ink); font-size:1.42rem; font-weight:810; margin-top:.18rem; }
-        .break-value.red { color:var(--red); }
-        .break-sources { color:var(--muted); font-size:.74rem; line-height:1.4; }
-        .eval-disclaimer { background:#eef4f1; border:1px solid #cedbd5; border-left:4px solid var(--forest-2); border-radius:4px; padding:.78rem .9rem; color:#3c4d47; font-size:.82rem; line-height:1.45; margin:.35rem 0 .9rem; }
-
-        .metric-card { background:white; border:1px solid var(--line); border-radius:5px; padding:.82rem .9rem; min-height:103px; }
-        .metric-label { color:var(--muted); text-transform:uppercase; font-size:.7rem; font-weight:760; letter-spacing:.075em; line-height:1.3; }
-        .metric-value { color:var(--ink); font-size:1.55rem; line-height:1.15; font-weight:780; margin-top:.34rem; }
-        .metric-note { color:var(--muted); font-size:.72rem; margin-top:.2rem; }
-        .metric-value.red { color:var(--red); }
-        .metric-value.green { color:var(--green); }
-        .metric-value.amber { color:var(--amber); }
-
-        .status { display:inline-block; padding:.2rem .5rem; border-radius:3px; font-size:.7rem; font-weight:800; letter-spacing:.055em; }
-        .status-match, .status-pass { color:var(--green); background:var(--green-soft); }
-        .status-mismatch { color:var(--red); background:var(--red-soft); }
-        .status-missing { color:var(--amber); background:var(--amber-soft); }
-        .status-ambiguous, .status-review { color:var(--violet); background:var(--violet-soft); }
-        .status-pending { color:#53615c; background:var(--slate-soft); }
-
-        .drawer-title { color:var(--ink); font-size:1.04rem; font-weight:760; line-height:1.3; margin-bottom:.75rem; }
-        .drawer-kicker { color:var(--muted); text-transform:uppercase; font-size:.69rem; font-weight:800; letter-spacing:.09em; margin-bottom:.2rem; }
-        .drawer-row { padding:.55rem 0; border-top:1px solid #e8eeeb; }
-        .drawer-label { color:var(--muted); text-transform:uppercase; font-size:.65rem; font-weight:760; letter-spacing:.075em; margin-bottom:.14rem; }
-        .drawer-value { color:var(--ink); font-size:.83rem; font-weight:620; overflow-wrap:anywhere; }
-        .evidence {
-          background:#f1f5f3; border-left:3px solid #739e91; padding:.72rem .8rem;
-          font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.78rem;
-          line-height:1.52; color:#35443f; overflow-wrap:anywhere;
-        }
-        .annotation { background:#f8faf9; border:1px solid var(--line); border-radius:4px; padding:.78rem .85rem; color:#46534f; font-size:.84rem; line-height:1.48; min-height:78px; }
-
-        .comparison-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.65rem; margin:.55rem 0 .85rem; }
-        .comparison-cell { background:white; border:1px solid var(--line); border-radius:5px; padding:.82rem .9rem; }
-        .comparison-label { color:var(--muted); text-transform:uppercase; font-size:.67rem; font-weight:760; letter-spacing:.07em; }
-        .comparison-value { color:var(--ink); font-size:1rem; font-weight:740; margin-top:.24rem; overflow-wrap:anywhere; }
-
-        .panel { background:var(--surface); border:1px solid var(--line); border-radius:5px; padding:1.05rem 1.1rem; min-height:100%; }
-        .panel-label { font-size:.68rem; font-weight:800; letter-spacing:.1em; color:var(--muted); margin-bottom:.68rem; }
-        .panel-title { font-size:1.03rem; font-weight:760; margin-bottom:.16rem; }
-        .panel-subtitle { color:var(--muted); font-size:.8rem; margin-bottom:.72rem; }
-        .kv { display:grid; grid-template-columns:42% 58%; gap:.6rem; padding:.46rem 0; border-top:1px solid #edf1ef; font-size:.82rem; }
-        .kv:first-of-type { border-top:0; }
-        .kv .key { color:var(--muted); }
-        .kv .value { color:var(--ink); font-weight:650; text-align:right; overflow-wrap:anywhere; }
-        .empty-state { border:1px dashed #c4d0cb; background:white; border-radius:5px; padding:2rem; text-align:center; color:var(--muted); }
-        .empty-state strong { display:block; color:var(--ink); font-size:1.03rem; margin-bottom:.28rem; }
-        .rail-brand { padding:.2rem 0 1.1rem; }
-        .rail-brand .mark { color:#89bcae; font-size:.7rem; letter-spacing:.13em; font-weight:800; }
-        .rail-brand h2 { color:white; margin:.3rem 0 .12rem; font-size:1.22rem; }
-        .rail-brand p { color:#acc1ba; font-size:.8rem; line-height:1.45; }
-        .rail-label { color:#92aaa2; font-size:.65rem; letter-spacing:.1em; font-weight:800; margin:1rem 0 .36rem; }
-        .provider { display:flex; gap:.42rem; align-items:center; color:#d1e1dc; font-size:.78rem; margin-top:.65rem; }
-        .provider-dot { width:7px; height:7px; border-radius:50%; background:#5abb96; }
-
-        div[data-testid="stButton"] button,
-        div[data-testid="stFormSubmitButton"] button { border-radius:4px; min-height:42px; font-weight:720; }
-        div[data-testid="stButton"] button[kind="primary"],
-        div[data-testid="stFormSubmitButton"] button[kind="primary"] { background:var(--forest-2); border-color:var(--forest-2); }
-        div[data-testid="stTabs"] button { min-height:44px; font-size:.86rem; font-weight:680; }
-        div[data-testid="stExpander"] { border-color:var(--line); background:white; }
-        [data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:5px; background:white; }
-        [data-testid="stDataFrame"] * { font-size:.84rem; }
-        [data-testid="stTextInput"] input { min-height:42px; }
-
-        @media (max-width: 900px) {
-          .block-container { padding:1rem; }
-          .masthead { align-items:flex-start; flex-direction:column; gap:.55rem; }
-          .masthead-meta { white-space:normal; }
-          .comparison-grid { grid-template-columns:1fr; }
-          .control-flow { grid-template-columns:repeat(2,minmax(0,1fr)); }
-          .flow-step::after { display:none; }
-          .break-grid { grid-template-columns:1fr; }
-          .metric-card { min-height:92px; }
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    theme = (ROOT / ".streamlit/fundops.css").read_text(encoding="utf-8")
+    st.markdown(f"<style>{theme}</style>", unsafe_allow_html=True)
 
 
 def _value(value: Any) -> Any:
@@ -247,7 +98,12 @@ def _clean(value: Any) -> str:
 
 
 def _escape(value: Any) -> str:
-    return html.escape(_clean(value), quote=True)
+    return _escape_source(_clean(value))
+
+
+def _literal_label(value: Any) -> str:
+    """Neutralize links, images and formatting in Markdown-only widget labels."""
+    return re.sub(r"([\\`*_{}\[\]()<>!|~$])", r"\\\1", str(value).replace("\n", " "))
 
 
 def _currency(record: Any) -> str:
@@ -296,8 +152,7 @@ def _format_value(field: str, value: Any, currency: str = "GBP") -> str:
     if field in AMOUNT_FIELDS:
         try:
             amount = Decimal(str(value).replace(",", ""))
-            decimals = 0 if amount == amount.to_integral() else 2
-            rendered = f"{amount:,.{decimals}f}"
+            rendered = format_amount(amount)
             return (
                 f"{currency} {rendered}"
                 if currency
@@ -333,9 +188,7 @@ def _format_difference(
         try:
             amount = Decimal(str(difference))
             sign = "+" if amount > 0 else "−" if amount < 0 else ""
-            absolute = abs(amount)
-            decimals = 0 if absolute == absolute.to_integral() else 2
-            return f"{currency} {sign}{absolute:,.{decimals}f}"
+            return f"{currency} {sign}{format_amount(amount.copy_abs())}"
         except InvalidOperation:
             return _clean(difference)
     if field in {"call_date", "due_date"}:
@@ -570,32 +423,32 @@ def _review_map(
     return latest
 
 
-def _document_scope_id(content: bytes, record: Any, document: Any) -> str:
-    """Bind decisions to source, canonical data, and finalized extraction."""
-
-    if hasattr(record, "model_dump_json"):
-        record_payload = record.model_dump_json().encode("utf-8")
-    else:
-        record_payload = repr(record).encode("utf-8")
-    if hasattr(document, "model_dump"):
-        # Extraction timestamps are operational metadata, not part of the
-        # evidence package identity. Reprocessing identical evidence must
-        # resolve to the same scope so its append-only decisions remain visible.
-        extraction_data = document.model_dump(
-            mode="json",
-            exclude={"fields": {"__all__": {"timestamp"}}},
-        )
-        extraction_payload = json.dumps(
-            extraction_data,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    else:
-        extraction_payload = repr(document).encode("utf-8")
-    digest = hashlib.sha256(
-        content + b"\0" + record_payload + b"\0" + extraction_payload
-    ).hexdigest()
-    return f"sha256:{digest}"
+def _document_scope_id(
+    content: bytes, record: Any, document: Any, register_row: RegisterRow | None = None,
+) -> str:
+    """Bind a decision to evidence, not time, filenames on disk or UI state."""
+    extraction = document.model_dump(
+        mode="json", exclude={"fields": {"__all__": {"timestamp"}}},
+    )
+    # Keep old, register-free full-document packages addressable. New optional
+    # coordinates have no meaning when absent.
+    if not extraction["requires_source_review"]:
+        extraction.pop("requires_source_review")
+    if extraction.get("retrieval") is None:
+        extraction.pop("retrieval", None)
+    for field in extraction["fields"].values():
+        for key in ("document_id", "chunk_id", "char_start", "char_end"):
+            if field.get(key) is None:
+                field.pop(key, None)
+    parts = [
+        content, record.model_dump_json().encode(),
+        json.dumps(extraction, sort_keys=True, separators=(",", ":")).encode(),
+    ]
+    if register_row:
+        parts.append(json.dumps([
+            register_row.document_id, register_row.sheet, register_row.row_number,
+        ], separators=(",", ":")).encode())
+    return "sha256:" + hashlib.sha256(b"\0".join(parts)).hexdigest()
 
 
 def _scope_token() -> str:
@@ -603,178 +456,131 @@ def _scope_token() -> str:
     return hashlib.sha256(document_id.encode("utf-8")).hexdigest()[:12]
 
 
-def _selected_extractor() -> Optional[OpenAICompatibleExtractor]:
-    if not st.session_state.get("use_ai_extraction", False):
-        return None
-    # The adapter owns its deterministic fallback. Constructing it without a
-    # key is safe and keeps a stale/externally restored UI selection from
-    # crashing the offline workflow.
-    return OpenAICompatibleExtractor()
+def _selected_extractor() -> OpenAICompatibleExtractor | None:
+    if st.session_state.get("use_ai_extraction", False):
+        return OpenAICompatibleExtractor()
+    return None
 
 
-def _selected_reviewer() -> Optional[OpenAICompatibleEvidenceReviewer]:
-    if not st.session_state.get("use_ai_review", False):
-        return None
-    # Unlike extraction, review fails closed: the model reviewer returns
-    # NOT_REVIEWED when it is unavailable, which keeps every affected row in
-    # the human queue.
-    return OpenAICompatibleEvidenceReviewer()
+def _selected_reviewer() -> OpenAICompatibleEvidenceReviewer | None:
+    if st.session_state.get("use_ai_review", False):
+        return OpenAICompatibleEvidenceReviewer()
+    return None
 
 
-def _extraction_stage(
-    extractor: Optional[OpenAICompatibleExtractor],
-) -> WorkflowStage:
+def _extraction_stage(extractor: OpenAICompatibleExtractor | None) -> WorkflowStage:
     if extractor is not None and extractor.available:
         return WorkflowStage.AI_EXTRACTION
     return WorkflowStage.DETERMINISTIC_EXTRACTION
 
 
-def _commit_workflow_result(
-    *,
-    record: Any,
-    document: Any,
-    report: Any,
-    review_report: Any,
-    document_id: str,
-    case_name: str,
-    source_display_name: Optional[str],
-    source_bytes: bytes,
-    source_download_name: str,
-    flash: str,
-    register_path: Optional[Path] = None,
-    register_cells: Optional[Mapping[str, str]] = None,
-) -> None:
-    """Publish a fully completed workflow to the UI in one state update."""
+@st.cache_resource(show_spinner=False)
+def _local_embedder() -> FastEmbedEmbedder:
+    """Only the shared local model is cached. Source indexes stay in the session."""
+    return FastEmbedEmbedder()
 
-    updates = {
-        "record": record,
-        "document": document,
-        "report": report,
-        "review_report": review_report,
-        "document_id": document_id,
-        "case_name": case_name,
-        "source_display_name": source_display_name or case_name,
-        "source_bytes": source_bytes,
-        "source_download_name": source_download_name,
+
+def _index_documents(documents: list[IngestedDocument], mode: str) -> HybridIndex:
+    embedder = _local_embedder() if mode in {"dense", "hybrid"} else None
+    return local_index(documents, mode, embedder=embedder)
+
+
+def _run_notice(
+    *,
+    filename: str,
+    content: bytes,
+    content_type: str | None,
+    request_id: str,
+    demo: str | None = None,
+    register_row: RegisterRow | None = None,
+    register_bytes: bytes | None = None,
+) -> str:
+    """Publish only after all four observable stages succeed."""
+    st.session_state.workflow_request_id = request_id
+    register_path = None
+    with observe_workflow_stage(request_id, WorkflowStage.FILE_VALIDATION):
+        notice = validate_upload(filename, content, content_type, request_id=request_id)
+        if notice.suffix not in {".pdf", ".txt"}:
+            raise WorkflowError(
+                WorkflowErrorCode.UNSUPPORTED_FILE_TYPE, request_id=request_id,
+                stage=WorkflowStage.FILE_VALIDATION,
+            )
+        if demo:
+            register_path = DEMO_REGISTER_FILES[demo]
+            register_bytes = register_path.read_bytes()
+            rows = parse_register(register_path.name, register_bytes, request_id=request_id)
+            # The prepared packages deliberately identify one physical LP row.
+            register_row = next(row for row in rows if row.sheet == "LP Register" and row.row_number == 2)
+            snapshot = load_fund_record(DEMO_RECORD_FILES[demo])
+            if register_row.record.reconciliation_values() != snapshot.reconciliation_values():
+                raise ValueError("Bundled register and canonical snapshot disagree")
+        elif register_row is None:
+            register_row = st.session_state.get("register_row")
+            register_bytes = st.session_state.get("register_bytes")
+            register_path = st.session_state.get("register_path")
+        if register_row is not None:
+            if (not register_bytes or
+                    hashlib.sha256(register_bytes).hexdigest() != register_row.document_id):
+                raise ValueError("Selected register no longer matches the supplied bytes")
+            record = register_row.record
+        else:
+            # Explicit fallback to the named, already displayed canonical record.
+            record = st.session_state.record
+        source = ingest_validated(notice)
+    mode = st.session_state.get("notice_mode", "bm25")
+    extractor = _selected_extractor()
+    with observe_workflow_stage(request_id, _extraction_stage(extractor)):
+        index = _index_documents([source], mode)
+        if mode == "full" or not index.chunks:
+            document = extract_document(
+                notice.original_name, content=notice.data, case_id=record.case_id, extractor=extractor,
+            )
+        else:
+            document = extract_indexed_document(
+                index, case_id=record.case_id, mode=mode, extractor=extractor,
+            )
+    with observe_workflow_stage(request_id, WorkflowStage.RECONCILIATION):
+        report = reconcile_document(record, document)
+    with observe_workflow_stage(request_id, WorkflowStage.INDEPENDENT_REVIEW):
+        review_report = review_reconciliation(report, reviewer=_selected_reviewer())
+    document_id = _document_scope_id(notice.data, record, document, register_row)
+    locators = {
+        name: f"{evidence.sheet}!{evidence.cell}"
+        for name, evidence in register_row.evidence.items() if evidence.cell
+    } if register_row else {}
+    st.session_state.update({
+        "record": record, "document": document, "report": report,
+        "review_report": review_report, "document_id": document_id,
+        "case_name": record.investor_name, "source_display_name": notice.original_name,
+        "source_bytes": notice.data, "source_download_name": notice.original_name,
         "selected_field": _default_selected_field(report, review_report),
-        "show_upload": False,
-        "flash": flash,
-    }
-    if register_path is not None:
-        updates["register_path"] = register_path
-    if register_cells is not None:
-        updates["register_cells"] = dict(register_cells)
-    st.session_state.update(updates)
-    st.session_state.pop("upload_error", None)
+        "show_upload": False, "register_path": register_path, "register_cells": locators,
+        "register_bytes": register_bytes, "register_row": register_row,
+        "notice_index": index, "notice_source": source, "processed_mode": mode,
+        "untrusted_notice": report.requires_source_review, "is_demo": bool(demo),
+        "flash": "Reconciliation complete",
+    })
+    for key in ("upload_error", "qa_result", "qa_index", "qa_package", "qa_input"):
+        st.session_state.pop(key, None)
+    return request_id
 
 
 def _set_case(case: str, *, request_id: Optional[str] = None) -> str:
-    correlation_id = request_id or new_request_id()
-    st.session_state.workflow_request_id = correlation_id
-    source_path = DEMO_FILES[case]
-    extractor = _selected_extractor()
-    reviewer = _selected_reviewer()
-
-    with observe_workflow_stage(correlation_id, WorkflowStage.FILE_VALIDATION):
-        content = source_path.read_bytes()
-        validate_upload(
-            source_path.name,
-            content,
-            "application/pdf",
-            request_id=correlation_id,
-        )
-        record = load_fund_record(DEMO_RECORD_FILES[case])
-    with observe_workflow_stage(correlation_id, _extraction_stage(extractor)):
-        document = extract_document(
-            source_path,
-            extractor=extractor,
-            case_id=record.case_id,
-        )
-    with observe_workflow_stage(correlation_id, WorkflowStage.RECONCILIATION):
-        report = reconcile_document(record, document)
-    with observe_workflow_stage(correlation_id, WorkflowStage.INDEPENDENT_REVIEW):
-        review_report = review_reconciliation(report, reviewer=reviewer)
-
-    document_id = _document_scope_id(content, record, document)
-    case_name = (
-        "Northstar Call 04 · Alderstone"
-        if case == "discrepancy"
-        else "Northstar clean match · Albion"
+    path = DEMO_FILES[case]
+    return _run_notice(
+        filename=path.name, content=path.read_bytes(), content_type="application/pdf",
+        request_id=request_id or new_request_id(), demo=case,
     )
-    _commit_workflow_result(
-        record=record,
-        document=document,
-        report=report,
-        review_report=review_report,
-        document_id=document_id,
-        case_name=case_name,
-        source_display_name=document.source_document,
-        source_bytes=content,
-        source_download_name=source_path.name,
-        register_path=DEMO_REGISTER_FILES[case],
-        register_cells=DEMO_REGISTER_CELLS[case],
-        flash=f"{case_name} loaded",
+
+
+def _process_upload(
+    uploaded: Any, *, request_id: Optional[str] = None,
+    register_row: RegisterRow | None = None, register_bytes: bytes | None = None,
+) -> str:
+    return _run_notice(
+        filename=uploaded.name, content=uploaded.getvalue(), content_type=getattr(uploaded, "type", None),
+        request_id=request_id or new_request_id(), register_row=register_row, register_bytes=register_bytes,
     )
-    return correlation_id
-
-
-def _process_upload(uploaded: Any, *, request_id: Optional[str] = None) -> str:
-    correlation_id = request_id or new_request_id()
-    st.session_state.workflow_request_id = correlation_id
-    record = st.session_state.record
-    content_type = getattr(uploaded, "type", None)
-    content = uploaded.getvalue()
-    source_name = Path(str(uploaded.name).replace("\\", "/")).name
-    extractor = _selected_extractor()
-    reviewer = _selected_reviewer()
-
-    with ExitStack() as staged_uploads:
-        with observe_workflow_stage(
-            correlation_id,
-            WorkflowStage.FILE_VALIDATION,
-        ):
-            path = staged_uploads.enter_context(
-                temporary_upload(
-                    uploaded.name,
-                    content,
-                    content_type,
-                    request_id=correlation_id,
-                )
-            )
-        with observe_workflow_stage(correlation_id, _extraction_stage(extractor)):
-            document = extract_document(
-                path,
-                extractor=extractor,
-                case_id=record.case_id,
-            )
-            document = document.model_copy(
-                update={
-                    "source_document": source_name,
-                    "fields": {
-                        name: field.model_copy(update={"source": source_name})
-                        for name, field in document.fields.items()
-                    },
-                }
-            )
-    with observe_workflow_stage(correlation_id, WorkflowStage.RECONCILIATION):
-        report = reconcile_document(record, document)
-    with observe_workflow_stage(correlation_id, WorkflowStage.INDEPENDENT_REVIEW):
-        review_report = review_reconciliation(report, reviewer=reviewer)
-
-    document_id = _document_scope_id(content, record, document)
-    _commit_workflow_result(
-        record=record,
-        document=document,
-        report=report,
-        review_report=review_report,
-        document_id=document_id,
-        case_name=source_name,
-        source_display_name=source_name,
-        source_bytes=content,
-        source_download_name=source_name,
-        flash=f"{source_name} extracted and reconciled",
-    )
-    return correlation_id
 
 
 def _capture_upload_error(
@@ -803,183 +609,331 @@ def _render_upload_error() -> None:
     st.error(f"{error['message']} Reference: {error['request_id']}")
 
 
-def _render_sidebar() -> None:
-    """Keep the original demo utilities available without consuming projector width."""
+MODES = {
+    "bm25": "BM25 · keyword search",
+    "dense": "Dense · local embeddings",
+    "hybrid": "Hybrid · BM25 + dense",
+    "full": "Full document",
+}
+MODE_NAMES = {"bm25": "BM25", "dense": "Dense", "hybrid": "Hybrid", "full": "Full document"}
 
-    with st.sidebar:
+
+def _render_header() -> str:
+    brand, nav, settings = st.columns([3.8, 2.4, 1.05], vertical_alignment="center")
+    with brand:
         st.markdown(
-            """
-            <div class="rail-brand">
-              <div class="mark">FUNDOPS / CONTROL ROOM</div>
-              <h2>Case utilities</h2>
-              <p>Load the canonical demo cases or process a single text-based notice.</p>
-            </div>
-            <div class="rail-label">DEMO CASES</div>
-            """,
+            '<div class="brand"><span class="symbol" aria-hidden="true"><i></i><i></i><i></i></span>'
+            '<span>FundOps<span class="brand-light"> Control Room</span></span></div>',
             unsafe_allow_html=True,
         )
-        if st.button("Load Demo Case", type="primary", use_container_width=True):
-            request_id = new_request_id()
-            try:
-                _set_case("discrepancy", request_id=request_id)
-                st.rerun()
-            except Exception as exc:
-                _capture_upload_error(exc, request_id=request_id)
-        if st.button("Load Clean Match", use_container_width=True):
-            request_id = new_request_id()
-            try:
-                _set_case("matching", request_id=request_id)
-                st.rerun()
-            except Exception as exc:
-                _capture_upload_error(exc, request_id=request_id)
+    with nav:
+        workspace = st.radio(
+            "Workspace", ["Reconcile", "Ask documents"], horizontal=True,
+            label_visibility="collapsed", key="workspace",
+        )
+    with settings:
+        with st.popover("Settings", use_container_width=True):
+            st.markdown("#### Notice processing")
+            st.selectbox("Extraction context", list(MODES), format_func=MODES.get, key="notice_mode")
+            st.caption("Applies when you next load a notice. BM25 and full document work offline. "
+                       "Dense and hybrid download local model weights on first use.")
+            ai_available = bool(os.getenv("OPENAI_API_KEY"))
+            st.markdown("#### Optional model access")
+            if ai_available:
+                st.caption("Enabling a model sends source text to the configured provider. "
+                           "Only use documents approved for that service.")
+            else:
+                st.caption("Set OPENAI_API_KEY before launch to enable provider calls.")
+            st.checkbox("Use OpenAI-compatible extraction", disabled=not ai_available, key="use_ai_extraction")
+            st.checkbox("Use OpenAI-compatible evidence review", disabled=not ai_available, key="use_ai_review")
+            st.caption("Control comparisons always use local rules. Only a person can record a decision.")
+    return workspace
 
-        st.markdown('<div class="rail-label">UPLOAD DOCUMENT</div>', unsafe_allow_html=True)
-        uploaded = st.file_uploader(
-            "Capital-call notice",
-            type=["pdf", "txt"],
-            label_visibility="collapsed",
-            help="Text-based PDF or plain text.",
-            key="sidebar_upload",
-        )
-        if st.button(
-            "Extract & reconcile",
-            use_container_width=True,
-            disabled=uploaded is None,
-            key="sidebar_process",
-        ):
-            request_id = new_request_id()
-            try:
-                with st.spinner("Extracting fields and applying controls…"):
-                    _process_upload(uploaded, request_id=request_id)
-                st.rerun()
-            except Exception as exc:
-                _capture_upload_error(exc, request_id=request_id)
-        _render_upload_error()
 
-        st.markdown('<div class="rail-label">OPTIONAL MODEL MODES</div>', unsafe_allow_html=True)
-        ai_available = bool(os.getenv("OPENAI_API_KEY"))
-        st.checkbox(
-            "Use OpenAI-compatible extraction",
-            value=False,
-            disabled=not ai_available,
-            key="use_ai_extraction",
-            help=(
-                "The provider structures document text only; all comparisons remain deterministic."
-                if ai_available
-                else "Set OPENAI_API_KEY to enable this optional mode."
-            ),
-        )
-        st.checkbox(
-            "Use OpenAI-compatible evidence review",
-            value=False,
-            disabled=not ai_available,
-            key="use_ai_review",
-            help=(
-                "The reviewer checks one extracted field against its cited evidence; it cannot alter reconciliation."
-                if ai_available
-                else "Set OPENAI_API_KEY to enable this optional mode. Unreviewed evidence remains in the human queue."
-            ),
-        )
+def _load_demo(case: str) -> None:
+    request_id = new_request_id()
+    try:
+        with st.spinner("Reading the notice and register…"):
+            _set_case(case, request_id=request_id)
+    except Exception as exc:
+        _capture_upload_error(exc, request_id=request_id)
+        return
+    st.rerun()
+
+
+def _render_actions() -> None:
+    loaded = st.session_state.get("document") is not None
+    if not loaded and not st.session_state.get("show_upload"):
         st.markdown(
-            '<div class="provider"><span class="provider-dot"></span>Rules engine available</div>',
+            '<section class="welcome"><div class="welcome-copy"><div class="eyebrow">Capital calls</div>'
+            '<h1>Review a capital call</h1><p>Check a notice against the investor register, '
+            'inspect the source behind each difference and record your decision.</p>'
+            '<div class="welcome-note"><b>Try the Northstar case</b>'
+            '<span>Two high-priority exceptions · Synthetic documents</span></div></div>'
+            '<div class="preview" aria-label="Northstar sample package">'
+            '<div class="preview-id"><b>Northstar Growth Fund II</b><span>CALL 04</span></div>'
+            '<div class="file-row"><span class="file-type pdf">PDF</span><div>'
+            '<b>Capital call notice</b><small>2 pages · Incoming amount and due date</small></div></div>'
+            '<div class="file-row"><span class="file-type">XLSX</span><div>'
+            '<b>Investor register</b><small>LP Register · Alderstone Civic Pension Partnership</small></div></div>'
+            '</div></section>',
             unsafe_allow_html=True,
         )
-        if ai_available:
-            st.caption("OpenAI-compatible extractor available")
+    columns = st.columns([1.45, 1.5, 1.56, 3.1], vertical_alignment="center")
+    if columns[0].button("Load Demo Case", type="secondary" if loaded else "primary",
+                         use_container_width=True, key="load_northstar"):
+        _load_demo("discrepancy")
+    if columns[1].button("Load Clean Match", use_container_width=True, key="load_clean"):
+        _load_demo("matching")
+    if columns[2].button("Close upload" if st.session_state.show_upload else "Upload Document",
+                         use_container_width=True, key="toggle_upload"):
+        st.session_state.show_upload = not st.session_state.show_upload
+        st.session_state.pop("upload_error", None)
+        st.rerun()
+    with columns[3]:
+        provider = "Provider enabled" if (
+            st.session_state.get("use_ai_extraction") or st.session_state.get("use_ai_review")
+        ) else "Local processing"
+        next_mode = MODE_NAMES[st.session_state.get("notice_mode", "bm25")]
+        st.markdown(
+            f'<div class="local-state"><span></span>{provider} &nbsp; · &nbsp; {next_mode} for new notices</div>',
+            unsafe_allow_html=True,
+        )
+    if st.session_state.show_upload:
+        _render_upload()
+    elif not loaded:
+        st.markdown(
+            '<div class="next-steps">'
+            '<div><b>01 &nbsp; Compare</b><p>Use a PDF or text notice and select a row in an XLSX or CSV register.</p></div>'
+            '<div><b>02 &nbsp; Check evidence</b><p>Select any field to see its source. Ask documents for a page or cell citation.</p></div>'
+            '<div><b>03 &nbsp; Record a decision</b><p>Explain how to resolve the exception. The original comparison stays visible.</p></div>'
+            '</div>', unsafe_allow_html=True,
+        )
+    _render_upload_error()
 
 
-def _render_header() -> None:
+def _render_upload() -> None:
+    with st.container(border=True):
+        st.markdown("### Process a notice")
+        st.caption("Choose the expected record independently of the notice. Files stay in this session. "
+                   "The upload limit is 10 MiB per file.")
+        left, right = st.columns(2)
+        notice = left.file_uploader("Capital call notice · PDF or TXT", type=["pdf", "txt"], key="main_upload")
+        register = right.file_uploader(
+            "Investor register · XLSX or CSV", type=["xlsx", "csv"], key="main_register",
+            help="Use the bundled register headers. Use one visible sheet or a sheet named LP Register.",
+        )
+        row, snapshot = None, None
+        if register:
+            snapshot = register.getvalue()
+            try:
+                rows = parse_register(register.name, snapshot, content_type=register.type)
+            except WorkflowError as exc:
+                st.error(f"{exc.public_message} Reference: {exc.request_id}")
+                st.caption("Use the register template with active rows, literal amounts and ISO dates.")
+                return
+            row = st.selectbox(
+                "Select the authoritative row", rows, index=None,
+                format_func=lambda r: (
+                    f"{r.sheet} · row {r.row_number} · {r.record_id} · {r.record.investor_name} · "
+                    f"{_format_value('capital_call_amount', r.record.capital_call_amount, r.record.currency)}"
+                ), key=f"register_pick_{rows[0].document_id[:16]}",
+                placeholder="Choose by record and physical row",
+            )
+        else:
+            record = st.session_state.record
+            source = st.session_state.get("register_row")
+            title = (f"{source.source} · {source.sheet} row {source.row_number}" if source
+                     else "Bundled Albion record")
+            st.markdown(
+                f'<div class="annotation"><b>Expected record</b> &nbsp; {_escape(title)}<br>'
+                f'{_escape(record.investor_name)} · '
+                f'{_escape(_format_value("capital_call_amount", record.capital_call_amount, record.currency))} · '
+                f'Due {_escape(_format_value("due_date", record.due_date))}</div>',
+                unsafe_allow_html=True,
+            )
+        run, template = st.columns([1, 1])
+        if run.button("Extract & reconcile", type="primary", use_container_width=True,
+                      disabled=not notice or (register is not None and row is None), key="main_process"):
+            request_id = new_request_id()
+            try:
+                with st.spinner("Validating source evidence and checking controls…"):
+                    _process_upload(
+                        notice, request_id=request_id, register_row=row, register_bytes=snapshot,
+                    )
+            except Exception as exc:
+                _capture_upload_error(exc, request_id=request_id)
+            else:
+                st.rerun()
+        template.download_button(
+            "Download register template", DEMO_REGISTER_FILES["discrepancy"].read_bytes(),
+            file_name="investor_register.xlsx", use_container_width=True,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+
+def _render_passage(text: str) -> None:
+    # Streamlit serializes even collapsed sections on every rerun.
+    st.code(text[:6000], language="text", wrap_lines=True)
+    if len(text) > 6000:
+        st.caption("Showing the first 6,000 characters. Check the original for the complete passage.")
+
+
+def _render_answer(result: AnswerResult, question: str) -> None:
+    answer = result.answer
+    citation = answer.citation
+    html_question = _escape(question)
     st.markdown(
-        """
-        <div class="masthead">
-          <div>
-            <h1>FundOps Control Room</h1>
-            <p>Evidence-first extraction. Deterministic controls. Human decisions.</p>
-          </div>
-          <div class="masthead-meta">Private markets · Operations control</div>
-        </div>
-        """,
+        '<div class="answer-card"><div class="eyebrow">Answer from source</div>'
+        f'<h2>{_escape(answer_text(answer))}</h2><p>{html_question}</p></div>',
         unsafe_allow_html=True,
     )
-
-
-def _render_control_flow() -> None:
-    steps = (
-        ("01", "Messy inputs", "Excel + multi-page PDF"),
-        ("02", "AI extraction boundary", "Optional · schema + citations"),
-        ("03", "Reconcile", "Decimal/date rules"),
-        ("04", "Verify", "Independent evidence check"),
-        ("05", "Decide", "Human-owned action"),
-        ("06", "Measure", "Versioned synthetic evals"),
-    )
-    body = "".join(
-        '<div class="flow-step">'
-        f'<div class="flow-number">{number}</div>'
-        f'<div class="flow-title">{_escape(title)}</div>'
-        f'<div class="flow-note">{_escape(note)}</div>'
-        "</div>"
-        for number, title, note in steps
-    )
-    st.markdown(f'<div class="control-flow">{body}</div>', unsafe_allow_html=True)
-
-
-def _render_quick_actions() -> None:
-    load_col, upload_col, case_col = st.columns([1.45, 1.25, 4.3])
-    with load_col:
-        if st.button(
-            "Load Demo Case",
-            type="primary",
-            use_container_width=True,
-            key="load_northstar",
-        ):
-            request_id = new_request_id()
-            try:
-                with st.spinner("Loading Northstar and running controls…"):
-                    _set_case("discrepancy", request_id=request_id)
-                st.rerun()
-            except Exception as exc:
-                _capture_upload_error(exc, request_id=request_id)
-                _render_upload_error()
-    with upload_col:
-        if st.button("Upload Document", use_container_width=True, key="toggle_upload"):
-            st.session_state.show_upload = not st.session_state.get("show_upload", False)
-    with case_col:
-        current = st.session_state.get("case_name", "No package loaded")
+    if citation:
         st.markdown(
-            f'<div class="toolbar-meta">Active case<br><strong>{_escape(current)}</strong></div>',
+            '<div class="quote"><div class="quote-source">'
+            f'{_escape(citation.location())}</div><div class="quoted-text">{_escape(citation.quote)}</div></div>',
             unsafe_allow_html=True,
         )
+        with st.expander("Verify citation"):
+            source = next(c for c in result.context if c.chunk_id == citation.chunk_id)
+            st.text(citation.location())
+            st.text(f"Source SHA-256   {citation.document_id}\nChunk           {source.chunk_id}")
+            if citation.char_start is not None:
+                st.caption(f"Normalized page characters {citation.char_start}–{citation.char_end} "
+                           "(exclusive end). Highlighted below.")
+            before, match, after = source.text.partition(citation.quote)
+            st.markdown(
+                f'<pre class="source-preview">{_escape_source(before)}<mark>{_escape_source(match)}</mark>'
+                f'{_escape_source(after)}</pre>', unsafe_allow_html=True,
+            )
+    else:
+        st.warning(answer.abstention_reason)
+        st.caption("Try a single named item or period. Switch to the full document to check for omitted evidence.")
+    context_n = len(result.context)
+    st.caption(
+        f"{MODE_NAMES[result.mode]} · {context_n} passages · {result.context_words:,} words inspected. "
+        "Answers are limited to the selected evidence. They cannot change a comparison or decision."
+    )
+    if result.hits:
+        with st.expander("Inspect ranked evidence"):
+            for hit in result.hits:
+                c = hit.chunk
+                ranks = [f"#{hit.rank}", c.citation()]
+                if hit.bm25_rank:
+                    ranks.append(f"BM25 #{hit.bm25_rank}")
+                if hit.dense_rank:
+                    ranks.append(f"Dense #{hit.dense_rank}")
+                if c.is_archived:
+                    ranks.append("Excluded · archived")
+                if c.is_untrusted_instruction:
+                    ranks.append("Excluded · untrusted content")
+                st.text("   ·   ".join(ranks))
+                _render_passage(c.text)
 
-    if st.session_state.get("show_upload", False):
-        with st.container(border=True):
-            st.markdown("#### Upload Document")
-            st.caption("Process one text-based PDF or TXT notice against the active fund record.")
-            upload_file, process_col = st.columns([4, 1.3])
-            with upload_file:
-                uploaded = st.file_uploader(
-                    "Capital-call notice",
-                    type=["pdf", "txt"],
-                    help="The last good reconciliation stays on screen if processing fails.",
-                    key="main_upload",
-                )
-            with process_col:
-                st.write("")
-                process = st.button(
-                    "Process package",
-                    type="primary",
-                    use_container_width=True,
-                    disabled=uploaded is None,
-                    key="main_process",
-                )
-            if process:
-                request_id = new_request_id()
-                try:
-                    with st.spinner("Extracting fields and applying controls…"):
-                        _process_upload(uploaded, request_id=request_id)
-                    st.rerun()
-                except Exception as exc:
-                    _capture_upload_error(exc, request_id=request_id)
-            _render_upload_error()
+
+def _escape_source(text: str) -> str:
+    """HTML-escape untrusted text without replacing any whitespace or empty string."""
+    # No Markdown blocks or images in interpolated source data.
+    return (html.escape(text, quote=True).replace("\n", "&#10;").replace("\r", "&#13;")
+            .replace("[", "&#91;").replace("]", "&#93;"))
+
+
+def _ask_workspace() -> None:
+    st.markdown(
+        '<div class="question-head"><div class="eyebrow">Document search</div>'
+        '<h1>Ask documents</h1><p>Look up one stated fact. Check its original page or spreadsheet cell.</p></div>',
+        unsafe_allow_html=True,
+    )
+    options = []
+    if st.session_state.get("notice_source"):
+        options.append("Current notice")
+    if st.session_state.get("register_row"):
+        options.append("Current register")
+    options += ["Northstar notice", "Quarterly report + workbook", "Upload a document pack"]
+    sources, methods = st.columns([1.42, 1])
+    scope = sources.selectbox("Evidence source", options, key="qa_scope")
+    mode = methods.selectbox("Search method", list(MODES), format_func=MODES.get, key="qa_mode")
+    examples = ["What is the capital call amount?", "When is payment due?", "What is the payment reference?"]
+    inputs: list[tuple[str, bytes, str | None]] = []
+    if scope == "Upload a document pack":
+        uploads = st.file_uploader(
+            "PDF, TXT, CSV or XLSX · Up to 8 files and 25 MiB total",
+            type=["pdf", "txt", "csv", "xlsx"], accept_multiple_files=True, key="qa_upload",
+        )
+        if len(uploads) > 8 or sum(f.size for f in uploads) > 25 * 1024 * 1024:
+            st.error("Use up to eight files with a combined size of 25 MiB or less.")
+            return
+        inputs = [(f.name, f.getvalue(), f.type) for f in uploads]
+    elif scope == "Quarterly report + workbook":
+        pack = st.selectbox("Synthetic reporting package", [f"pack-{n:02}" for n in range(1, 5)])
+        folder = ROOT / "data" / "rag_packs" / pack
+        inputs = [(name, (folder / name).read_bytes(), None)
+                  for name in ("quarterly_report.pdf", "capital_account.xlsx")]
+        examples = ["What management fee was charged for Q3 2026?",
+                    "What is the annual management fee rate?", "What is the net IRR since inception?"]
+    elif scope == "Current register":
+        row = st.session_state.register_row
+        inputs = [(row.source, st.session_state.register_bytes, None)]
+        examples = [f"What is the capital call amount for {row.record.investor_name}?",
+                    f"What is the payment deadline for {row.record.investor_name}?"]
+    elif scope == "Current notice":
+        inputs = [(st.session_state.source_download_name, st.session_state.source_bytes, None)]
+    else:
+        path = DEMO_FILES["discrepancy"]
+        inputs = [(path.name, path.read_bytes(), "application/pdf")]
+    if mode in {"hybrid", "dense"}:
+        st.caption("FastEmbed runs locally. The first use downloads model weights. Documents stay on this device.")
+    if not inputs:
+        st.info("Add files above to start a private search in this session.")
+        st.session_state.pop("qa_result", None)
+        st.session_state.pop("qa_index", None)
+        return
+    # Include both names and bytes. Equal content under an archive name cannot
+    # silently inherit a result for the active notice, and vice versa.
+    identity = (scope, mode, tuple((name, hashlib.sha256(data).hexdigest()) for name, data, _ in inputs))
+    if identity != st.session_state.get("qa_package"):
+        st.session_state.pop("qa_index", None)
+        st.session_state.pop("qa_result", None)
+        st.session_state.qa_package = identity
+        st.session_state.qa_input = examples[0]
+    elif "qa_input" not in st.session_state:
+        previous = st.session_state.get("qa_result")
+        st.session_state.qa_input = previous[0] if previous else examples[0]
+    with st.form("ask_form"):
+        search, submit = st.columns([4, 1], vertical_alignment="bottom")
+        question = search.text_input("Question", key="qa_input", max_chars=500, placeholder=examples[0])
+        run = submit.form_submit_button("Ask", type="primary", use_container_width=True)
+    st.caption("Try another question · " + examples[1] if len(examples) > 1 and scope != "Current register"
+               else "Select a single investor, fund, call number or reporting period.")
+    if run:
+        st.session_state.pop("qa_result", None)
+        if not question.strip():
+            st.warning("Enter a question about these documents.")
+            return
+        try:
+            with st.spinner("Finding and checking source evidence…"):
+                index = st.session_state.get("qa_index")
+                if index is None:
+                    documents = [ingest_bytes(name, data, content_type=mime) for name, data, mime in inputs]
+                    index = _index_documents(documents, mode)
+                    st.session_state.qa_index = index
+                result = ask(index, question, mode=mode, k=5)
+                st.session_state.qa_result = (question, result)
+        except Exception as exc:
+            if isinstance(exc, WorkflowError):
+                st.error(f"{exc.public_message} Reference: {exc.request_id}")
+            else:
+                st.error("Search could not complete. Check file types and unique filenames, "
+                         f"or try BM25 without a model. Reference: {new_request_id()}")
+    if saved := st.session_state.get("qa_result"):
+        _render_answer(saved[1], saved[0])
+    else:
+        st.markdown(
+            '<div class="search-ready"><b>Ready to search</b><div>' +
+            " &nbsp; · &nbsp; ".join(_escape(name) for name, _, _ in inputs) +
+            '</div><p>Ask for a value, date or reference. Unsupported questions and '
+            'conflicting evidence lead to an explicit abstention.</p></div>', unsafe_allow_html=True,
+        )
 
 
 def _render_metric(label: str, value: Any, note: str, tone: str = "") -> None:
@@ -1004,6 +958,9 @@ def _render_case_status(report: Any, document: Any, review_report: Any = None) -
         str(getattr(document, "source_document", "Document"))
     ).name
     case_id = str(getattr(report, "case_id", "Case"))
+    investor = st.session_state.get("case_name", case_id)
+    method = MODE_NAMES.get(st.session_state.get("processed_mode"), "Reconciliation")
+    case_type = "Synthetic demo · " if st.session_state.get("is_demo") else ""
     generated_at = getattr(report, "generated_at", None)
     completed = (
         generated_at.astimezone(timezone.utc).strftime("%d %b %Y %H:%M UTC")
@@ -1014,8 +971,8 @@ def _render_case_status(report: Any, document: Any, review_report: Any = None) -
         f"""
         <div class="case-strip {'pass' if is_pass else ''}">
           <div>
-            <div class="case-name">{_escape(case_id)}</div>
-            <div class="case-meta">{_escape(source)} · Reconciliation completed {_escape(completed)}</div>
+            <div class="case-name">{_escape(investor)}</div>
+            <div class="case-meta">{case_type}{_escape(case_id)} · {_escape(source)} · {_escape(method)} · {_escape(completed)}</div>
           </div>
           <span class="status status-{status_class}">{_escape(label)}</span>
         </div>
@@ -1038,9 +995,10 @@ def _render_flagship_break(report: Any, record: Any, document: Any = None) -> No
         return
 
     provenance = getattr(amount_item, "provenance", None)
-    register_path = Path(st.session_state.get("register_path"))
+    register_row = st.session_state.get("register_row")
+    register_name = register_row.source if register_row else "Canonical record"
     register_cell = st.session_state.get("register_cells", {}).get(
-        "capital_call_amount", "LP Register!I2"
+        "capital_call_amount", "Selected record"
     )
     source = _display_source_name(
         getattr(provenance, "source", getattr(report, "source_document", "notice.pdf"))
@@ -1065,17 +1023,16 @@ def _render_flagship_break(report: Any, record: Any, document: Any = None) -> No
     st.markdown(
         "<div class=\"break-card\">"
         '<div class="break-head"><div>'
-        '<div class="break-kicker">CONTROL BREAK · CAPITAL CALL AMOUNT</div>'
-        f'<div class="break-title">{_escape(_item_severity(amount_item))} severity variance requires a human decision</div>'
+        '<div class="break-kicker">CAPITAL CALL · FINANCIAL CONTROL</div>'
         f'</div><span class="status status-mismatch">{_escape(_item_severity(amount_item))} SEVERITY</span></div>'
         '<div class="break-grid">'
         f'<div class="break-cell"><div class="break-label">Expected capital call</div><div class="break-value">{_escape(expected)}</div></div>'
         f'<div class="break-cell"><div class="break-label">Incoming notice</div><div class="break-value">{_escape(observed)}</div></div>'
         f'<div class="break-cell"><div class="break-label">Deterministic variance</div><div class="break-value red">{_escape(variance)}</div></div>'
         "</div>"
-        f'<div class="break-sources"><strong>Expected evidence:</strong> {_escape(register_path.name)} · {_escape(register_cell)} &nbsp;|&nbsp; '
-        f'<strong>Incoming evidence:</strong> {_escape(source)} · {_escape(location)} &nbsp;|&nbsp; '
-        '<strong>Control:</strong> exact Decimal comparison, zero tolerance</div>'
+        f'<div class="break-sources"><strong>Register</strong> · {_escape(register_name)} · {_escape(register_cell)} &nbsp;|&nbsp; '
+        f'<strong>Notice</strong> · {_escape(source)} · {_escape(location)} &nbsp;|&nbsp; '
+        '<strong>Tolerance</strong> · zero</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1238,43 +1195,33 @@ def _render_reconciliation_table(
         "use_container_width": True,
         "hide_index": True,
         "height": min(465, 38 * (len(frame) + 1) + 6),
+        "column_order": ["Field", "Expected", "Observed", "Status", "Severity", "Review status"],
         "column_config": {
-            "Field": st.column_config.TextColumn("Field", width="medium"),
-            "Expected": st.column_config.TextColumn("Expected", width="medium"),
-            "Observed": st.column_config.TextColumn("Observed", width="medium"),
-            "Status": st.column_config.TextColumn("Status", width="small"),
+            "Field": st.column_config.TextColumn("Field"),
+            "Expected": st.column_config.TextColumn("Expected"),
+            "Observed": st.column_config.TextColumn("Observed"),
+            "Status": st.column_config.TextColumn("Status"),
             "Severity": st.column_config.TextColumn("Severity", width="small"),
-            "Source": st.column_config.TextColumn("Source", width="medium"),
-            "Review status": st.column_config.TextColumn("Review status", width="medium"),
+            "Review status": st.column_config.TextColumn("Review status"),
         },
     }
-    if "on_select" in inspect.signature(st.dataframe).parameters:
-        event = st.dataframe(
-            styled,
-            on_select="rerun",
-            selection_mode="single-row",
-            key=f"reconciliation_table_{_scope_token()}",
-            **dataframe_args,
-        )
-        selection = getattr(event, "selection", None)
-        selected_rows = (
-            selection.get("rows", [])
-            if isinstance(selection, Mapping)
-            else getattr(selection, "rows", [])
-        )
-        if selected_rows:
-            row = int(selected_rows[0])
-            if 0 <= row < len(items):
-                st.session_state.selected_field = str(getattr(items[row], "field", ""))
-    else:
-        selected_field = st.selectbox(
-            "Inspect field",
-            [str(getattr(item, "field", "")) for item in items],
-            format_func=_field_label,
-            key=f"legacy_field_selector_{_scope_token()}",
-        )
-        st.session_state.selected_field = selected_field
-        st.dataframe(styled, **dataframe_args)
+    event = st.dataframe(
+        styled,
+        on_select="rerun",
+        selection_mode="single-row",
+        key=f"reconciliation_table_{_scope_token()}",
+        **dataframe_args,
+    )
+    selection = getattr(event, "selection", None)
+    selected_rows = (
+        selection.get("rows", [])
+        if isinstance(selection, Mapping)
+        else getattr(selection, "rows", [])
+    )
+    if selected_rows:
+        row = int(selected_rows[0])
+        if 0 <= row < len(items):
+            st.session_state.selected_field = str(getattr(items[row], "field", ""))
 
 
 def _optional_attr(value: Any, *names: str) -> Any:
@@ -1292,7 +1239,8 @@ def _source_location(provenance: Any) -> str:
         parts = [f"Sheet {sheet}" if sheet else None, f"Cell {cell}" if cell else None]
         return " · ".join(part for part in parts if part)
     page = _optional_attr(provenance, "page")
-    return f"PDF page {page}" if page is not None else "Location not provided"
+    kind = "TXT" if str(_optional_attr(provenance, "source") or "").lower().endswith(".txt") else "PDF"
+    return f"{kind} page {page}" if page is not None else "No cited location"
 
 
 def _drawer_row(label: str, value: Any) -> str:
@@ -1313,12 +1261,6 @@ def _render_evidence_drawer(item: Any, report: Any) -> None:
     raw_source = _optional_attr(provenance, "source") or getattr(report, "source_document", "Not provided")
     method = _optional_attr(provenance, "method", "extraction_method")
     confidence = _optional_attr(provenance, "confidence")
-    normalization = _optional_attr(
-        provenance,
-        "normalization_performed",
-        "normalization",
-        "normalization_notes",
-    )
     evidence = _optional_attr(provenance, "evidence")
     with st.container(border=True):
         st.markdown(
@@ -1336,10 +1278,7 @@ def _render_evidence_drawer(item: Any, report: Any) -> None:
                 "Confidence",
                 f"{float(confidence):.0%}" if confidence is not None else "Not provided",
             )
-            + _drawer_row(
-                "Normalization performed",
-                normalization or "Not provided by extractor",
-            ),
+            + _drawer_row("Register cell", st.session_state.get("register_cells", {}).get(field, "—")),
             unsafe_allow_html=True,
         )
         if confidence is not None:
@@ -1411,7 +1350,16 @@ def _new_audit_event(
         st.session_state.record,
         document,
     )
+    register = st.session_state.get("register_row")
+    origin = st.session_state.get("notice_source")
+    register_cell = st.session_state.get("register_cells", {}).get(item.field)
+    evidence = getattr(provenance, "evidence", None)
     kwargs = {
+        "source_sha256": origin.document_id if origin else None,
+        "register_sha256": register.document_id if register else None,
+        "register_location": f"{register.source} · {register_cell}" if register and register_cell else None,
+        "evidence_sha256": hashlib.sha256(evidence.encode()).hexdigest() if evidence else None,
+        "chunk_id": getattr(provenance, "chunk_id", None),
         "case_id": case_id,
         "document_id": st.session_state.get("document_id", "unspecified"),
         "source_document": str(getattr(document, "source_document", "")) or None,
@@ -1426,7 +1374,7 @@ def _new_audit_event(
         "request_id": request_id,
         "decision": decision,
         "note": note.strip(),
-        "actor": "demo-user",
+        "actor": "Local reviewer",
         "created_at": datetime.now(timezone.utc),
     }
     model_fields = getattr(AuditEvent, "model_fields", {})
@@ -1462,7 +1410,6 @@ def _render_exception_detail(
             f"{_scope_token()}"
         ),
     )
-    st.session_state.selected_field = selected_field
     item = by_field[selected_field]
     provenance = getattr(item, "provenance", None)
     evidence = _optional_attr(provenance, "evidence") or "No evidence snippet was returned."
@@ -1509,11 +1456,11 @@ def _render_exception_detail(
             f'<div class="annotation">{_escape(reviewer_finding)}</div>',
             unsafe_allow_html=True,
         )
-        st.caption(f"Reviewer: {reviewer_method}. Evidence support is not approval of the notice.")
+        st.caption(f"{reviewer_method} · Checks the cited evidence only.")
     st.markdown("##### Evidence")
     st.markdown(f'<div class="evidence">{_escape(evidence)}</div>', unsafe_allow_html=True)
-    st.caption(
-        f"Exact locator: {_display_source_name(getattr(provenance, 'source', 'source'))} · "
+    st.text(
+        f"Exact locator · {_display_source_name(getattr(provenance, 'source', 'source'))} · "
         f"{_source_location(provenance)}"
     )
     source_bytes = st.session_state.get("source_bytes")
@@ -1526,16 +1473,16 @@ def _render_exception_detail(
             mime=("application/pdf" if str(source_name).casefold().endswith(".pdf") else "text/plain"),
             key=f"download_source_{_scope_token()}_{selected_field}",
         )
-    st.info(
-        "Fail-closed policy: detected missing, unparseable, low-confidence, conflicting, or "
-        "unreviewed evidence is routed to a human. The reviewer can challenge evidence; "
-        "it cannot clear a control or approve a payment."
+    st.caption(
+        "Only a person can record a decision. It leaves every control result intact "
+        "and never authorizes a payment."
     )
 
     if latest is not None:
         st.caption(
-            f"Latest decision: {DECISION_LABELS.get(latest.decision.value, latest.decision.value)} "
-            f"by {latest.actor} at {latest.created_at.astimezone(timezone.utc).strftime('%d %b %Y %H:%M UTC')}."
+            f"Latest decision · {DECISION_LABELS.get(latest.decision.value, latest.decision.value)} "
+            f"by {_literal_label(latest.actor)} on {latest.created_at.astimezone(timezone.utc).strftime('%d %b %Y %H:%M UTC')}. "
+            f"Evidence review then · {_literal_label(latest.reviewer_status or 'unavailable')}"
         )
 
     st.markdown("##### Human action")
@@ -1666,7 +1613,7 @@ def _render_audit_log(
                 try:
                     amount = Decimal(str(difference))
                     sign = "+" if amount > 0 else "−" if amount < 0 else ""
-                    difference = f"{expected_currency} {sign}{abs(amount):,.2f}"
+                    difference = f"{expected_currency} {sign}{format_amount(amount.copy_abs(), show_cents=True)}"
                 except InvalidOperation:
                     pass
         rows.append(
@@ -1692,8 +1639,23 @@ def _render_audit_log(
                 "Source": data.get("source_document") or "—",
                 "Location": data.get("source_location") or "—",
                 "Package digest": digest,
+                "Register locator": data.get("register_location") or "—",
+                "Evidence chunk": data.get("chunk_id") or "—",
+                "Notice SHA-256": data.get("source_sha256") or "—",
+                "Register SHA-256": data.get("register_sha256") or "—",
+                "Evidence SHA-256": data.get("evidence_sha256") or "—",
             }
         )
+    latest = rows[0]
+    st.markdown(
+        '<div class="panel"><div class="panel-label">LATEST DECISION</div>'
+        f'<div class="panel-title">{_escape(latest["Field"])} · {_escape(latest["Human action"])}</div>'
+        f'<div class="panel-subtitle">{_escape(latest["Timestamp (UTC)"])} UTC · '
+        f'{_escape(latest["Reviewer"])} · {_escape(latest["Location"])} · '
+        f'{_escape(latest["Register locator"])}</div>'
+        f'<div class="annotation">{_escape(latest["Reason"])}</div></div>',
+        unsafe_allow_html=True,
+    )
     st.dataframe(
         pd.DataFrame(rows),
         use_container_width=True,
@@ -1847,11 +1809,11 @@ def _render_evaluation() -> None:
                 requirement = f"maximum {_lookup(gate, 'required_maximum')}"
             else:
                 requirement = "threshold not supplied"
-            st.write(f"{icon} {name}: observed {observed}; {requirement}")
+            st.write(f"{icon} {name} · observed {observed} · {requirement}")
         st.caption(_lookup(gate_payload, "policy", ""))
 
     st.markdown(
-        f'<div class="section-heading"><h2>Known failure cases</h2><span>All {len(view["failure_cases"]):,} shown · visible, not hidden</span></div>',
+        f'<div class="section-heading"><h2>Known failures</h2><span>{len(view["failure_cases"]):,} cases</span></div>',
         unsafe_allow_html=True,
     )
     failures = view["failure_cases"]
@@ -1882,7 +1844,8 @@ def _render_evaluation() -> None:
 
 def _render_context(record: Any, document: Any) -> None:
     currency = _currency(record)
-    register_path = Path(st.session_state.get("register_path"))
+    register_row = st.session_state.get("register_row")
+    register_name = register_row.source if register_row else "Canonical record"
     register_cells = st.session_state.get("register_cells", {})
     left, right = st.columns(2)
     with left:
@@ -1892,15 +1855,15 @@ def _render_context(record: Any, document: Any) -> None:
             ("Commitment", _format_value("commitment_amount", getattr(record, "commitment_amount", None), currency)),
             ("Expected call", _format_value("capital_call_amount", getattr(record, "capital_call_amount", None), currency)),
             ("Expected due", _format_value("due_date", getattr(record, "due_date", None), currency)),
-            ("Excel amount cell", register_cells.get("capital_call_amount", "—")),
-            ("Excel due-date cell", register_cells.get("due_date", "—")),
+            ("Amount cell", register_cells.get("capital_call_amount", "—")),
+            ("Due date cell", register_cells.get("due_date", "—")),
         ]
         body = "".join(
             f'<div class="kv"><span class="key">{_escape(key)}</span><span class="value">{_escape(value)}</span></div>'
             for key, value in rows
         )
         st.markdown(
-            f'<div class="panel"><div class="panel-label">EXPECTED / EXCEL SOURCE</div><div class="panel-title">{_escape(register_path.name)}</div><div class="panel-subtitle">Checked-in workbook mirror · the MVP loads its matching canonical JSON snapshot</div>{body}</div>',
+            f'<div class="panel"><div class="panel-label">EXPECTED / FUND RECORD</div><div class="panel-title">{_escape(register_name)}</div><div class="panel-subtitle">Selected record used by the deterministic controls</div>{body}</div>',
             unsafe_allow_html=True,
         )
     with right:
@@ -1947,21 +1910,25 @@ def _render_context(record: Any, document: Any) -> None:
             f'<div class="panel"><div class="panel-label">INCOMING / SOURCE DOCUMENT</div><div class="panel-title">{_escape(_display_source_name(source))}</div><div class="panel-subtitle">Structured extraction with field-level provenance</div>{body}</div>',
             unsafe_allow_html=True,
         )
-    st.caption(
-        "The workbook is a real synthetic XLSX artifact. This MVP does not connect to a live Excel tenant; "
-        "the checked-in JSON record is its canonical demo snapshot."
-    )
+    if register_row:
+        st.caption("The selected register row supplies the expected amounts and dates. "
+                   "The table preserves the value read from each cell before formatting.")
+        st.dataframe(pd.DataFrame([{
+            "Field": _field_label(field), "Register evidence": item.evidence or "—",
+            "Locator": register_cells.get(field, "No column"),
+        } for field, item in register_row.evidence.items()]), hide_index=True, use_container_width=True)
     workbook_col, source_col = st.columns(2)
     with workbook_col:
-        if register_path.is_file():
+        data = st.session_state.get("register_bytes")
+        if register_row and data:
             st.download_button(
-                "Download expected Excel register",
-                data=register_path.read_bytes(),
-                file_name=register_path.name,
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"download_register_{_scope_token()}",
-                use_container_width=True,
+                "Download original register", data=data, file_name=register_name,
+                mime=("text/csv" if register_name.lower().endswith(".csv")
+                      else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                key=f"download_register_{_scope_token()}", use_container_width=True,
             )
+        else:
+            st.caption("Using the bundled canonical record.")
     with source_col:
         source_bytes = st.session_state.get("source_bytes")
         source_name = st.session_state.get("source_download_name")
@@ -1995,7 +1962,7 @@ def _render_extraction_ledger(document: Any) -> None:
     )
     for name, extracted in fields.items():
         with st.expander(
-            f"{_field_label(name)} · {_format_value(name, getattr(extracted, 'value', None), observed_currency)}"
+            _literal_label(f"{_field_label(name)} · {_format_value(name, extracted.value, observed_currency)}")
         ):
             meta = st.columns(4)
             meta[0].metric("Source", _display_source_name(getattr(extracted, "source", "Unavailable")))
@@ -2008,6 +1975,24 @@ def _render_extraction_ledger(document: Any) -> None:
                 f'<div class="evidence">{_escape(getattr(extracted, "evidence", None) or "No evidence snippet was returned.")}</div>',
                 unsafe_allow_html=True,
             )
+
+            if extracted.abstention_reason:
+                st.warning(_literal_label(extracted.abstention_reason))
+            trace = document.retrieval or {}
+            if name in trace and st.session_state.get("notice_index") is not None:
+                by_id = {c.chunk_id: c for c in st.session_state.notice_index.chunks}
+                st.caption(f"{len(trace[name])} ranked passages · "
+                           f"{MODE_NAMES[st.session_state.processed_mode]} · Source SHA-256 "
+                           f"{st.session_state.notice_source.document_id}")
+                for rank, chunk_id in enumerate(trace[name], start=1):
+                    chunk = by_id[chunk_id]
+                    label = "Cited" if chunk_id == extracted.chunk_id else "Retrieved"
+                    if chunk.is_archived:
+                        label = "Archived · excluded"
+                    elif chunk.is_untrusted_instruction:
+                        label = "Manual review only"
+                    st.text(f"{rank}   {label} · {chunk.citation()} · {chunk_id}")
+                    _render_passage(chunk.text)
 
 
 def _init_state() -> None:
@@ -2034,38 +2019,31 @@ def _init_state() -> None:
     if "source_download_name" not in st.session_state:
         st.session_state.source_download_name = None
     if "register_path" not in st.session_state:
-        st.session_state.register_path = DEMO_REGISTER_FILES["matching"]
+        st.session_state.register_path = None
     if "register_cells" not in st.session_state:
-        st.session_state.register_cells = DEMO_REGISTER_CELLS["matching"]
+        st.session_state.register_cells = {}
 
 
 def main() -> None:
     _css()
     _init_state()
-    _render_sidebar()
-    _render_header()
-    _render_control_flow()
-    _render_quick_actions()
+    workspace = _render_header()
+    if workspace == "Ask documents":
+        _ask_workspace()
+        return
+    _render_actions()
 
     if st.session_state.pop("flash", None):
-        st.toast("Package ready. Reconciliation controls completed.", icon="✅")
+        st.toast("Reconciliation complete")
     decision_flash = st.session_state.pop("decision_flash", None)
     if decision_flash:
-        st.toast(decision_flash, icon="✅")
+        st.toast(decision_flash)
 
     record = st.session_state.record
     document = st.session_state.document
     report = st.session_state.report
 
     if document is None or report is None:
-        st.markdown(
-            '<div class="section-heading"><h2>Reconciliation workspace</h2><span>Ready for a package</span></div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            '<div class="empty-state"><strong>No package loaded</strong>Load the Northstar demo for an immediate exception-review workflow, or upload a text-based capital-call notice.</div>',
-            unsafe_allow_html=True,
-        )
         return
 
     store = _audit_store(str(DB_PATH))
@@ -2079,18 +2057,17 @@ def main() -> None:
     )
     review_report = st.session_state.get("review_report")
     _render_case_status(report, document, review_report)
+    if report.requires_source_review:
+        st.warning("Possible instructions in the source. Model calls were blocked. "
+                   "Check every field against the original notice before deciding.")
     _render_flagship_break(report, record, document)
     _render_summary(report, review_by_field, review_report)
 
     if getattr(document, "warnings", None):
         with st.expander("Extraction notes", expanded=False):
             for warning in document.warnings:
-                st.warning(str(warning))
+                st.warning(_literal_label(warning))
 
-    st.markdown(
-        '<div class="section-heading"><h2>Reconciliation control</h2><span>Reconcile · evidence · decide</span></div>',
-        unsafe_allow_html=True,
-    )
     exception_count = len(_escalated_items(report, review_report))
     tabs = st.tabs(
         [
@@ -2127,7 +2104,7 @@ def main() -> None:
     with tabs[3]:
         _render_context(record, document)
     with tabs[4]:
-        st.caption("Field-level values, source locations, confidence, and evidence snippets.")
+        st.caption("Expand any field to check its citation, confidence and retrieval trace.")
         _render_extraction_ledger(document)
     with tabs[5]:
         _render_evaluation()

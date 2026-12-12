@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # VCS metadata, caches, database, generators, or prior evaluation output.
 SOURCE_FILES = (
     "streamlit_app.py", "requirements.txt", "scripts/setup.py", "scripts/run.py", "scripts/demo.py",
-    ".streamlit/config.toml", "data/fund_record.json",
+    ".streamlit/config.toml", ".streamlit/fundops.css", "data/fund_record.json",
     "data/gold/capital_call_reconciliation.json",
     "data/gold/capital_call_reconciliation.schema.json",
     "data/evals/investor_register.csv", "data/evals/investor_register.xlsx",
