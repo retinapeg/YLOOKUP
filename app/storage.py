@@ -17,6 +17,7 @@ from app.models import AuditEvent, ReviewDecision
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "fundops.db"
 VALID_DECISIONS = frozenset({"APPROVED", "NEEDS_INVESTIGATION", "REJECTED"})
+_DIGEST_COLUMNS = ("source_sha256", "register_sha256", "evidence_sha256")
 
 
 class AuditStore:
@@ -36,6 +37,8 @@ class AuditStore:
         with self._connect() as connection:
             connection.executescript(
                 """
+                -- Serialize the schema check and migrations across app sessions.
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS audit_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     case_id TEXT NOT NULL CHECK (length(trim(case_id)) > 0),
@@ -125,6 +128,9 @@ class AuditStore:
                 "difference",
                 "reviewer_status",
                 "request_id",
+                "register_location",
+                "chunk_id",
+                *_DIGEST_COLUMNS,
             ):
                 if column not in columns:
                     definition = {
@@ -151,6 +157,14 @@ class AuditStore:
                             "AND request_id NOT GLOB '*[^0-9a-f-]*'))"
                         ),
                     }.get(column, "TEXT")
+                    if column in _DIGEST_COLUMNS:
+                        # Older decisions stay NULL. A fingerprint cannot be
+                        # inferred later from the displayed value or file name.
+                        definition = (
+                            f"TEXT CHECK ({column} IS NULL OR ("
+                            f"typeof({column}) = 'text' AND length({column}) = 64 "
+                            f"AND {column} NOT GLOB '*[^0-9a-f]*'))"
+                        )
                     connection.execute(
                         f"ALTER TABLE audit_events ADD COLUMN {column} {definition}"
                     )
@@ -163,69 +177,60 @@ class AuditStore:
                 """
             )
 
+            # One request may cover multiple fields. A retry must not append a
+            # second outcome for the same field in the same evidence package.
+            # An insert trigger also blocks REPLACE without discarding any
+            # duplicate rows that might already exist in a legacy database.
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS audit_events_prevent_replay
+                BEFORE INSERT ON audit_events
+                WHEN NEW.request_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM audit_events
+                    WHERE case_id = NEW.case_id AND document_id = NEW.document_id
+                      AND field = NEW.field AND request_id = NEW.request_id
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'audit events are append-only: duplicate request');
+                END
+                """
+            )
+
     def append(self, event: AuditEvent) -> AuditEvent:
         """Append an explicit user-created event and return it with its database id."""
 
-        event = AuditEvent.model_validate(event)
-        clean_case_id = _required_text(event.case_id, "case_id")
-        clean_document_id = _required_text(event.document_id, "document_id")
-        clean_field = _required_text(event.field, "field")
-        clean_actor = _required_text(event.actor, "actor")
-        clean_decision = _normalize_decision(event.decision)
-        clean_note = event.note.strip() if event.note and event.note.strip() else None
+        # Validate a fresh snapshot even if a caller used model_copy(update=...),
+        # which bypasses Pydantic's field validation.
+        event = AuditEvent.model_validate(dict(event))
         event_time = _as_utc(event.created_at)
-
+        clean_note = event.note or None
+        values = event.model_dump(exclude={"id"})
+        values.update(
+            decision=event.decision.value, created_at=event_time.isoformat(), note=clean_note
+        )
         with self._connect() as connection:
             cursor = connection.execute(
                 """
-                INSERT INTO audit_events
-                    (
-                        case_id, document_id, source_document, source_location,
-                        field, expected_value, observed_value, expected_currency,
-                        observed_currency, difference, reviewer_status, request_id,
-                        decision, created_at, note, actor
-                    )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO audit_events (
+                    case_id, document_id, source_document, source_location,
+                    source_sha256, register_sha256, register_location, evidence_sha256, chunk_id,
+                    field, expected_value, observed_value, expected_currency,
+                    observed_currency, difference, reviewer_status, request_id,
+                    decision, created_at, note, actor
+                ) VALUES (
+                    :case_id, :document_id, :source_document, :source_location,
+                    :source_sha256, :register_sha256, :register_location, :evidence_sha256, :chunk_id,
+                    :field, :expected_value, :observed_value, :expected_currency,
+                    :observed_currency, :difference, :reviewer_status, :request_id,
+                    :decision, :created_at, :note, :actor
+                )
                 """,
-                (
-                    clean_case_id,
-                    clean_document_id,
-                    event.source_document,
-                    event.source_location,
-                    clean_field,
-                    event.expected_value,
-                    event.observed_value,
-                    event.expected_currency,
-                    event.observed_currency,
-                    event.difference,
-                    event.reviewer_status,
-                    event.request_id,
-                    clean_decision,
-                    event_time.isoformat(),
-                    clean_note,
-                    clean_actor,
-                ),
+                values,
             )
             event_id = int(cursor.lastrowid)
 
-        return AuditEvent(
-            id=event_id,
-            case_id=clean_case_id,
-            document_id=clean_document_id,
-            source_document=event.source_document,
-            source_location=event.source_location,
-            field=clean_field,
-            expected_value=event.expected_value,
-            observed_value=event.observed_value,
-            expected_currency=event.expected_currency,
-            observed_currency=event.observed_currency,
-            difference=event.difference,
-            reviewer_status=event.reviewer_status,
-            request_id=event.request_id,
-            decision=ReviewDecision(clean_decision),
-            created_at=event_time,
-            note=clean_note,
-            actor=clean_actor,
+        return event.model_copy(
+            update={"id": event_id, "created_at": event_time, "note": clean_note}
         )
 
     def record_decision(
@@ -237,6 +242,11 @@ class AuditStore:
         document_id: str = "unspecified",
         source_document: str | None = None,
         source_location: str | None = None,
+        source_sha256: str | None = None,
+        register_sha256: str | None = None,
+        register_location: str | None = None,
+        evidence_sha256: str | None = None,
+        chunk_id: str | None = None,
         expected_value: str | None = None,
         observed_value: str | None = None,
         expected_currency: str | None = None,
@@ -256,6 +266,11 @@ class AuditStore:
                 document_id=document_id,
                 source_document=source_document,
                 source_location=source_location,
+                source_sha256=source_sha256,
+                register_sha256=register_sha256,
+                register_location=register_location,
+                evidence_sha256=evidence_sha256,
+                chunk_id=chunk_id,
                 field=field,
                 expected_value=expected_value,
                 observed_value=observed_value,
@@ -335,6 +350,11 @@ def record_decision(
     document_id: str = "unspecified",
     source_document: str | None = None,
     source_location: str | None = None,
+    source_sha256: str | None = None,
+    register_sha256: str | None = None,
+    register_location: str | None = None,
+    evidence_sha256: str | None = None,
+    chunk_id: str | None = None,
     expected_value: str | None = None,
     observed_value: str | None = None,
     expected_currency: str | None = None,
@@ -356,6 +376,11 @@ def record_decision(
         document_id=document_id,
         source_document=source_document,
         source_location=source_location,
+        source_sha256=source_sha256,
+        register_sha256=register_sha256,
+        register_location=register_location,
+        evidence_sha256=evidence_sha256,
+        chunk_id=chunk_id,
         expected_value=expected_value,
         observed_value=observed_value,
         expected_currency=expected_currency,
@@ -424,58 +449,8 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _row_to_entry(row: sqlite3.Row) -> AuditEvent:
-    return AuditEvent(
-        id=int(row["id"]),
-        case_id=str(row["case_id"]),
-        document_id=str(row["document_id"]),
-        source_document=(
-            str(row["source_document"])
-            if row["source_document"] is not None
-            else None
-        ),
-        source_location=(
-            str(row["source_location"])
-            if row["source_location"] is not None
-            else None
-        ),
-        field=str(row["field"]),
-        expected_value=(
-            str(row["expected_value"])
-            if row["expected_value"] is not None
-            else None
-        ),
-        observed_value=(
-            str(row["observed_value"])
-            if row["observed_value"] is not None
-            else None
-        ),
-        expected_currency=(
-            str(row["expected_currency"])
-            if row["expected_currency"] is not None
-            else None
-        ),
-        observed_currency=(
-            str(row["observed_currency"])
-            if row["observed_currency"] is not None
-            else None
-        ),
-        difference=(
-            str(row["difference"])
-            if row["difference"] is not None
-            else None
-        ),
-        reviewer_status=(
-            str(row["reviewer_status"])
-            if row["reviewer_status"] is not None
-            else None
-        ),
-        request_id=(
-            str(row["request_id"])
-            if row["request_id"] is not None
-            else None
-        ),
-        decision=ReviewDecision(str(row["decision"])),
-        created_at=_as_utc(datetime.fromisoformat(str(row["created_at"]))),
-        note=str(row["note"]) if row["note"] is not None else None,
-        actor=str(row["actor"]),
-    )
+    # Read only the canonical event fields. Very early databases stored
+    # timestamps without an offset, which represented UTC.
+    values = {name: row[name] for name in AuditEvent.model_fields}
+    values["created_at"] = _as_utc(datetime.fromisoformat(row["created_at"]))
+    return AuditEvent.model_validate(values)
