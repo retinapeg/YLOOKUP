@@ -339,7 +339,8 @@ def test_ai_evidence_grounding_normalizes_case_and_whitespace(tmp_path):
 
     assert document.fields["fund_name"].method is ExtractionMethod.OPENAI_COMPATIBLE
     assert document.fields["fund_name"].page == 1
-    assert document.fields["fund_name"].evidence == model_evidence
+    assert document.fields["fund_name"].evidence == "Fund Name: Northstar Growth Fund II"
+    assert document.fields["fund_name"].evidence != model_evidence
 
 
 def test_ungrounded_ai_provenance_is_rejected_in_favor_of_offline_result(tmp_path):

@@ -310,6 +310,9 @@ def _extract_pages(
     labelled_candidates: Dict[str, List[_LabelledCandidate]] = {
         field_name: [] for field_name in NOTICE_PATTERNS
     }
+    statements: Dict[str, List[_LabelledCandidate]] = {
+        field_name: [] for field_name in (*_STATEMENT_FIELDS, "document_type")
+    }
     parse_failures: Dict[str, List[tuple[int, str, str]]] = {
         field_name: [] for field_name in NOTICE_PATTERNS
     }
@@ -318,6 +321,29 @@ def _extract_pages(
         for raw_line in page.text.splitlines():
             evidence = raw_line.strip()
             if not evidence:
+                continue
+            if ":" not in evidence:
+                if _document_type(evidence) is not DocumentType.UNKNOWN:
+                    statements["document_type"].append(
+                        _LabelledCandidate(
+                            _parse_candidate("document_type", evidence), page.number, evidence
+                        )
+                    )
+                    continue
+                # Direct assertions can contradict a label even on another
+                # page. Only fully parsed literals may veto it. A narrative
+                # alone still needs separate grounding before it can be used.
+                for field_name in _STATEMENT_FIELDS:
+                    literal = statement_literal(field_name, evidence)
+                    if literal is None:
+                        continue
+                    try:
+                        parsed = _parse_candidate(field_name, literal)
+                    except (TypeError, ValueError):
+                        continue
+                    statements[field_name].append(
+                        _LabelledCandidate(parsed, page.number, evidence)
+                    )
                 continue
             for field_name, patterns in NOTICE_PATTERNS.items():
                 match = None
@@ -341,6 +367,17 @@ def _extract_pages(
                         evidence=evidence,
                     )
                 )
+
+    currency_mentions = [
+        (candidate.parsed.currency, candidate.page, candidate.evidence)
+        for field_name in _MONEY_FIELD_ORDER
+        for candidate in labelled_candidates[field_name]
+        if candidate.parsed.currency is not None
+    ]
+    currencies = {mention[0] for mention in currency_mentions}
+    settlement_units = {
+        candidate.parsed.value for candidate in labelled_candidates["currency"]
+    } or currencies
 
     for field_name in NOTICE_PATTERNS:
         candidates = labelled_candidates[field_name]
@@ -371,11 +408,23 @@ def _extract_pages(
         # Prefer the amount's actual units when the same amount is repeated
         # once without a currency and once with it.
         first = next((c for c in candidates if c.parsed.currency), candidates[0])
-        if not _candidates_agree(field_name, candidates):
-            candidate_pages = sorted({candidate.page for candidate in candidates})
+        direct = statements.get(field_name, [])
+        assertions = candidates + direct
+        # An amount without units cannot silently inherit the notice currency
+        # when the same amount is expressly denominated differently in prose.
+        unit_conflict = (
+            field_name in _MONEY_FIELDS and not first.parsed.currency
+            and bool(settlement_units) and any(
+                c.parsed.currency and c.parsed.currency not in settlement_units
+                for c in direct
+            )
+        )
+        if unit_conflict or not _candidates_agree(field_name, assertions):
+            candidate_pages = sorted({candidate.page for candidate in assertions})
             locations = _page_description(candidate_pages)
             preposition = "across" if len(candidate_pages) > 1 else "on"
-            reason = f"conflicting labelled values {preposition} {locations}"
+            kind = "labelled and narrative" if direct else "labelled"
+            reason = f"conflicting {kind} values {preposition} {locations}"
             fields[field_name] = ExtractedField(
                 value=None,
                 source=source,
@@ -408,15 +457,10 @@ def _extract_pages(
         detected_type = _document_type(fields["document_type"].value)
     else:
         # A passing mention in a glossary or a payment instruction is not a title.
-        titles = [
-            (page.number, line.strip())
-            for page in pages
-            for line in page.text.splitlines()
-            if _document_type(line) is not DocumentType.UNKNOWN
-        ]
+        titles = statements["document_type"]
         if titles:
-            title_page, title_evidence = titles[0]
-            conflict = len({_document_type(line) for _, line in titles}) > 1
+            title_page, title_evidence = titles[0].page, titles[0].evidence
+            conflict = not _candidates_agree("document_type", titles)
             if not conflict:
                 detected_type = _document_type(title_evidence)
             fields["document_type"] = ExtractedField(
@@ -432,21 +476,8 @@ def _extract_pages(
             )
 
     if "currency" not in fields:
-        currency_mentions: List[tuple[str, int, str]] = []
-        for field_name in _MONEY_FIELD_ORDER:
-            currency_mentions.extend(
-                (
-                    candidate.parsed.currency,
-                    candidate.page,
-                    candidate.evidence,
-                )
-                for candidate in labelled_candidates[field_name]
-                if candidate.parsed.currency is not None
-            )
-
         # Unrelated prose (or an instruction) mentioning a currency does
         # not establish the settlement currency of this notice.
-        currencies = {mention[0] for mention in currency_mentions}
         if len(currencies) > 1:
             first_currency = currency_mentions[0]
             locations = _page_description(
@@ -743,10 +774,10 @@ class OpenAICompatibleExtractor:
                     or _coerce_value(name, literal) != prior.value
                 ):
                     raise ValueError("source literal is ungrounded")
-            # Preserve the legacy full-document quote (matching is case and
-            # whitespace insensitive). Indexed citations always use exact text.
-            if prior.chunk_id:
-                evidence = prior.evidence
+            # Flexible matching is only for validating a proposal. Preserve
+            # the actual source in both paths. Even changing a grouping space
+            # to a tab can alter how the currency control parses an amount.
+            evidence = prior.evidence
         else:
             # A proposal beyond the labelled parser needs an explicit, complete
             # assertion. Never promote an unrelated number, a substring of an
@@ -864,21 +895,27 @@ _STATEMENT_FIELDS = {
 }
 
 
-def statement_literal(field: str, line: str) -> Optional[str]:
-    """Locate a direct narrative assertion, preserving its unparsed literal.
-
-    The caller must still validate the entire result as a date or money amount.
-    This deliberately excludes instructions, speculative and historical clauses.
-    """
-    if field not in _STATEMENT_FIELDS:
-        return None
+def _statement_pattern(field: str) -> re.Pattern[str]:
     pattern = (
         rf"(?:the |your )?(?:current )?(?:{_STATEMENT_FIELDS[field]})"
         r"(?: for this (?:quarter|period|call))? (?:is due on|is|was|amounts to)"
     )
     if field == "due_date":
         pattern = rf"(?:{pattern}|(?:the |your )?payment is due (?:on|by))"
-    matched = re.fullmatch(pattern.replace(" ", r"\s+") + r"\s+(.+?)\.?", line.strip(), re.I)
+    return re.compile(pattern.replace(" ", r"\s+") + r"\s+(.+?)\.?", re.I)
+
+
+_STATEMENT_PATTERNS = {name: _statement_pattern(name) for name in _STATEMENT_FIELDS}
+
+
+def statement_literal(field: str, line: str) -> Optional[str]:
+    """Locate a direct narrative assertion, preserving its unparsed literal.
+
+    The caller must still validate the entire result as a date or money amount.
+    This deliberately excludes instructions, speculative and historical clauses.
+    """
+    pattern = _STATEMENT_PATTERNS.get(field)
+    matched = pattern.fullmatch(line.strip()) if pattern else None
     return matched.group(1) if matched else None
 
 

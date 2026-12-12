@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from decimal import Decimal, Inexact, localcontext
+from decimal import Decimal
 from uuid import uuid4
 
 from app.errors import WorkflowError, WorkflowErrorCode, WorkflowStage
@@ -74,18 +75,19 @@ def _money(cell: SheetCell, currency: str) -> Decimal:
     if isinstance(value, str):
         # The exported register may preserve fractional cents. A single
         # three-digit suffix after a short integer could instead be grouping.
-        text = value.strip()
-        if re.fullmatch(r"[0-9]{1,3}[.,][0-9]{3}", text):
+        # Use the same Unicode normalization as the monetary parser.
+        # A sign or currency around a literal cannot resolve its scale.
+        text = unicodedata.normalize("NFKC", value).strip()
+        if re.fullmatch(r"\D*[0-9]{1,3}[.,][0-9]{3}\D*", text):
             raise ValueError("ambiguous monetary grouping")
         if re.fullmatch(r"[0-9]{4,}\.[0-9]{3}", text):
             value = Decimal(text)
-    with localcontext() as ctx:
-        # The shared normalizer applies the sign under the current precision.
-        # An outsize external literal must never be silently rounded there.
-        ctx.traps[Inexact] = True
-        money = normalize_monetary_value(value)
-        if money.amount.adjusted() >= ctx.prec - 2:
-            raise ValueError("amount exceeds control precision")
+    # Apply the same magnitude bound as the text normalizer to typed
+    # spreadsheet amounts and fractional-cent exports. Decimal context is
+    # process-local configuration, not a financial acceptance policy.
+    money = normalize_monetary_value(value)
+    if money.amount.adjusted() >= 26:
+        raise ValueError("amount exceeds control precision")
     if money.currency is not None and money.currency != currency:
         raise ValueError("money and register currency do not agree")
     if not isinstance(value, str):
