@@ -69,7 +69,7 @@ BM25 is the default in Streamlit. It and the full-document path work offline aft
 
 Financial comparisons use `Decimal`, calendar dates and a separate currency control. For example, GBP 650,000 against GBP 625,000 produces a signed variance of GBP +25,000. A reviewer can confirm that the notice really says GBP 650,000. The mismatch remains. An evidence challenge can also escalate a comparison that passed.
 
-A person records a decision and a reason. Even approval leaves the original result and source evidence unchanged. The application has no payment execution path. The UI identifies the actor as a local reviewer and provides no enterprise authentication.
+A person records a decision and a reason. Even approval leaves the original result and source evidence unchanged. The application has no payment execution path. The UI records a self-reported reviewer name and defaults to “Local reviewer”. It provides no enterprise authentication.
 
 ### State and retention
 

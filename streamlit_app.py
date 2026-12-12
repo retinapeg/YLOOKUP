@@ -905,7 +905,7 @@ def _ask_workspace() -> None:
         return
     # Include both names and bytes. Equal content under an archive name cannot
     # silently inherit a result for the active notice, and vice versa.
-    identity = (scope, mode, tuple((name, hashlib.sha256(data).hexdigest()) for name, data, _ in inputs))
+    identity = (scope, tuple((name, hashlib.sha256(data).hexdigest()) for name, data, _ in inputs))
     if identity != st.session_state.get("qa_package"):
         st.session_state.pop("qa_index", None)
         st.session_state.pop("qa_result", None)
@@ -914,6 +914,13 @@ def _ask_workspace() -> None:
     elif "qa_input" not in st.session_state:
         previous = st.session_state.get("qa_result")
         st.session_state.qa_input = previous[0] if previous else examples[0]
+    if mode != st.session_state.get("qa_method"):
+        # A method switch keeps the question for comparison but never shows
+        # the previous method's result under the new heading.
+        st.session_state.pop("qa_result", None)
+        st.session_state.qa_method = mode
+    if scope == "Current register":
+        st.caption("Search covers the whole register. Name the investor and verify the row in the citation.")
     with st.form("ask_form"):
         search, submit = st.columns([4, 1], vertical_alignment="bottom")
         question = search.text_input("Question", key="qa_input", max_chars=500, placeholder=examples[0])
@@ -928,10 +935,12 @@ def _ask_workspace() -> None:
         try:
             with st.spinner("Finding and checking source evidence…"):
                 index = st.session_state.get("qa_index")
-                if index is None:
+                if index is None and scope == "Current notice":
+                    index = st.session_state.notice_index
+                if index is None or (mode in {"dense", "hybrid"} and index.embedder is None):
                     documents = [ingest_bytes(name, data, content_type=mime) for name, data, mime in inputs]
                     index = _index_documents(documents, mode)
-                    st.session_state.qa_index = index
+                st.session_state.qa_index = index
                 result = ask(index, question, mode=mode, k=5)
                 st.session_state.qa_result = (question, result)
         except Exception as exc:
@@ -1702,7 +1711,70 @@ def _render_audit_log(
     )
 
 
+def _comparison_rows(payload: dict) -> list[dict]:
+    """Display only reports made with this reader, labels and real local model."""
+    from app.evals.rag import FROZEN, HELDOUT, HELDOUT_SHA256, TOP_K, comparison_fingerprint
+    from app.retrieval import DEFAULT_FASTEMBED_MODEL
+
+    expected = {p.relative_to(ROOT).as_posix(): digest for p, digest in FROZEN.items()}
+    tasks = {"qa": "Questions", "extraction": "Notice fields"}
+    if "heldout" in payload:
+        tasks["heldout"] = "Frozen questions"
+        expected[HELDOUT.relative_to(ROOT).as_posix()] = HELDOUT_SHA256
+    if (
+        payload["schema_version"] != "1.1.0" or payload["synthetic"] is not True
+        or payload["manifest_sha256"] != expected or payload["k"] != TOP_K
+        or payload["embedder"] != f"fastembed:{DEFAULT_FASTEMBED_MODEL}"
+        or payload["application_sha256"] != comparison_fingerprint()
+    ):
+        raise ValueError("Incompatible comparison")
+    rows = []
+    for task, label in tasks.items():
+        for mode in ("full", "bm25", "dense", "hybrid"):
+            metrics = payload[task]["summary"][mode]["all"]
+            rows.append({
+                "Task": label, "Method": MODE_NAMES[mode],
+                "Recall@5": "—" if mode == "full" else _rate_fraction(metrics["recall@5"]),
+                "Exact": _rate_fraction(metrics["exact"]),
+                "Numeric": _rate_fraction(metrics["numeric_exact"]),
+                "Citations": _rate_fraction(metrics["citation_correct"]),
+                "Refusals": _rate_fraction(metrics["abstention"]),
+                "Decoys cited": _rate_fraction(metrics["decoy_answer"]),
+                "Words": round(metrics["context_words"]["mean"]),
+                "Check words": round(metrics["guard_words"]["mean"]),
+                "Median ms": round(metrics["latency"]["median_ms"], 2),
+            })
+    return rows
+
+
+def _render_retrieval_evaluation() -> None:
+    path = ROOT / ".rag_index/comparison.json"
+    with st.expander("Compare retrieval methods"):
+        st.caption("The four methods use the same synthetic cases. A search never sends your active "
+                   "notice or register to the evaluation runner.")
+        if path.is_file():
+            try:
+                if path.stat().st_size > 8 * 1024 * 1024:
+                    raise ValueError("Oversized report")
+                report = json.loads(path.read_text(encoding="utf-8"))
+                rows = _comparison_rows(report)
+                stamp = datetime.fromisoformat(report["started_at"]).astimezone(timezone.utc)
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+                st.warning("The local report is unreadable or differs from this version. Run it again below.")
+            else:
+                st.text(f"Local FastEmbed run · {stamp:%d %b %Y %H:%M UTC}")
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+                st.caption("Recall uses answerable questions or fields. Citations count emitted answers. "
+                           "Refusals count unavailable labels. Check words count the additional full-notice "
+                           "conflict check. Timings exclude model startup and opening the pack.")
+        else:
+            st.info("Run the comparison locally to show measurements here. The first run downloads model weights.")
+        st.code("python -m app.evals.rag compare --embedder fastembed --heldout "
+                "--fail-on-regression --output .rag_index/comparison.json", language="bash", wrap_lines=True)
+
+
 def _render_evaluation() -> None:
+    _render_retrieval_evaluation()
     try:
         payload = _run_fixture_evaluation()
     except Exception as exc:
@@ -1861,8 +1933,8 @@ def _render_evaluation() -> None:
         )
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
     st.caption(
-        "The remaining cases identify concrete next work: locale-aware amounts, OCR-like text, "
-        "entity-name resolution, conflicting values, and cross-document controls."
+        "Compare each failure with its gold evidence before changing a rule. "
+        "Some scenarios require information outside the single notice."
     )
 
 
