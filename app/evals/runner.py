@@ -131,6 +131,10 @@ def _json_safe(value: Any) -> Any:
 
 
 def _safe_git_commit() -> Optional[str]:
+    # An exported project can sit inside a different checkout. Never report
+    # that enclosing repository's revision as the measured application.
+    if not (PROJECT_ROOT / ".git").exists():
+        return None
     try:
         completed = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -149,6 +153,8 @@ def _safe_git_commit() -> Optional[str]:
 def _safe_git_worktree_dirty() -> Optional[bool]:
     """Record whether the measured code differs from the reported commit."""
 
+    if not (PROJECT_ROOT / ".git").exists():
+        return None
     try:
         completed = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=normal"],
