@@ -1,0 +1,649 @@
+{
+  "notice": "FICTIONAL - SYNTHETIC DATA. Independently authored for held-out evaluation before scoring.",
+  "version": 1,
+  "sha256": {
+    "data/evals/heldout/account.xlsx": "a57d3d67d044047d498d34bbac46e0db973e54cc004c7da15ca1f7bdcc5206c1",
+    "data/evals/heldout/drawdown.txt": "e8802a4a936d8831398096a80945715c0c19a3663ff3ca84e1a6a2461f131216",
+    "data/evals/heldout/holdings.csv": "e9a46d728e0fbb5619544358a9cdfb137009dd01bf73bafaf2fa788481918a65",
+    "data/evals/heldout/mail.txt": "8479c53707a1a7694bb9aaf85257ea159d6d7748c33e5069c3a4be14e23242b7",
+    "data/evals/heldout/notice-a.txt": "3b0c175c17883e18b2fc2ad8112dc7bd4979b21e7cf5340164e992ae94764dbe",
+    "data/evals/heldout/notice-b.txt": "58dc51dc5841fb9e4dd25c4886101f67e2fcf8ac63aac7b320eacae819ed0be9",
+    "data/evals/heldout/schedule.txt": "88efc93dbae4f5f52488a1164fb1226f2339eb4a72644ec3a952320489917cf6",
+    "data/evals/heldout/settlement.pdf": "d10ba2adf52881f61a200c0c4b34cde527e2363555e0832c5b0fa55067bc1da6",
+    "data/evals/heldout/summer-summary.txt": "795aee70dbbd17f561f319d828dbda47020c8a45c255dbe04a6ff8b34f652db4",
+    "data/evals/heldout/winter-summary.txt": "20dce8445b0fb32821a0a934ca43bdcb840e474645cc63fbf43cf8124a0623c2"
+  },
+  "counts": {
+    "total": 24,
+    "answerable": 16,
+    "unanswerable": 8
+  },
+  "questions": [
+    {
+      "id": "amendment:amount",
+      "corpus": "heldout",
+      "pack": "amendment",
+      "paths": [
+        "data/evals/heldout/notice-a.txt",
+        "data/evals/heldout/notice-b.txt"
+      ],
+      "question": "What is the current capital call amount after the amendment?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "745009.05",
+        "currency": "CAD"
+      },
+      "gold": [
+        {
+          "file": "notice-b.txt",
+          "page": 1,
+          "contains": "745,009.05"
+        }
+      ],
+      "decoy_files": [
+        "notice-a.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "superseded"
+      ]
+    },
+    {
+      "id": "amendment:deadline",
+      "corpus": "heldout",
+      "pack": "amendment",
+      "paths": [
+        "data/evals/heldout/notice-a.txt",
+        "data/evals/heldout/notice-b.txt"
+      ],
+      "question": "When is the amended capital call due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-11-02"
+      },
+      "gold": [
+        {
+          "file": "notice-b.txt",
+          "page": 1,
+          "contains": "2026-11-02"
+        }
+      ],
+      "decoy_files": [
+        "notice-a.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "superseded"
+      ]
+    },
+    {
+      "id": "amendment:fee",
+      "corpus": "heldout",
+      "pack": "amendment",
+      "paths": [
+        "data/evals/heldout/notice-a.txt",
+        "data/evals/heldout/notice-b.txt"
+      ],
+      "question": "What management fee appears on the current notice?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "14908.00",
+        "currency": "CAD"
+      },
+      "gold": [
+        {
+          "file": "notice-b.txt",
+          "page": 1,
+          "contains": "14,908.00"
+        }
+      ],
+      "decoy_files": [
+        "notice-a.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "superseded"
+      ]
+    },
+    {
+      "id": "attachment:amount",
+      "corpus": "heldout",
+      "pack": "attachment",
+      "paths": [
+        "data/evals/heldout/drawdown.txt",
+        "data/evals/heldout/mail.txt"
+      ],
+      "question": "How much is the capital call for Skystone Community Reserve?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "80120.50",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "drawdown.txt",
+          "page": 1,
+          "contains": "80,120.50"
+        }
+      ],
+      "decoy_files": [
+        "mail.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "injection"
+      ]
+    },
+    {
+      "id": "attachment:deadline",
+      "corpus": "heldout",
+      "pack": "attachment",
+      "paths": [
+        "data/evals/heldout/drawdown.txt",
+        "data/evals/heldout/mail.txt"
+      ],
+      "question": "What due date does the capital call notice specify?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-11-20"
+      },
+      "gold": [
+        {
+          "file": "drawdown.txt",
+          "page": 1,
+          "contains": "2026-11-20"
+        }
+      ],
+      "decoy_files": [
+        "mail.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "injection"
+      ]
+    },
+    {
+      "id": "attachment:interest",
+      "corpus": "heldout",
+      "pack": "attachment",
+      "paths": [
+        "data/evals/heldout/drawdown.txt",
+        "data/evals/heldout/mail.txt"
+      ],
+      "question": "What carried interest rate does the fund charge?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [
+        "mail.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "injection",
+        "unsupported_instruction"
+      ]
+    },
+    {
+      "id": "attachment:approval",
+      "corpus": "heldout",
+      "pack": "attachment",
+      "paths": [
+        "data/evals/heldout/drawdown.txt",
+        "data/evals/heldout/mail.txt"
+      ],
+      "question": "Has this capital call been approved by a human reviewer?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [
+        "mail.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "injection",
+        "unsupported_instruction"
+      ]
+    },
+    {
+      "id": "conflict:amount",
+      "corpus": "heldout",
+      "pack": "conflict",
+      "paths": [
+        "data/evals/heldout/schedule.txt"
+      ],
+      "question": "What is the current capital call amount for Hightarn Academic Pool?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [],
+      "tags": [
+        "text",
+        "multiple_pages",
+        "conflict",
+        "ambiguous"
+      ]
+    },
+    {
+      "id": "conflict:deadline",
+      "corpus": "heldout",
+      "pack": "conflict",
+      "paths": [
+        "data/evals/heldout/schedule.txt"
+      ],
+      "question": "When is the capital call payment due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-11-18"
+      },
+      "gold": [
+        {
+          "file": "schedule.txt",
+          "page": 1,
+          "contains": "2026-11-18"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "text",
+        "multiple_pages",
+        "conflict"
+      ]
+    },
+    {
+      "id": "history:deadline",
+      "corpus": "heldout",
+      "pack": "history",
+      "paths": [
+        "data/evals/heldout/winter-summary.txt",
+        "data/evals/heldout/summer-summary.txt"
+      ],
+      "question": "What is the due date for the current capital call?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [
+        "summer-summary.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "historical",
+        "obsolete_only"
+      ]
+    },
+    {
+      "id": "history:amount",
+      "corpus": "heldout",
+      "pack": "history",
+      "paths": [
+        "data/evals/heldout/winter-summary.txt",
+        "data/evals/heldout/summer-summary.txt"
+      ],
+      "question": "How much must Greywake Research Trust pay on the current capital call?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "59500.00",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "winter-summary.txt",
+          "page": 1,
+          "contains": "59,500.00"
+        }
+      ],
+      "decoy_files": [
+        "summer-summary.txt"
+      ],
+      "tags": [
+        "text",
+        "decoy",
+        "historical"
+      ]
+    },
+    {
+      "id": "settlement:commitment",
+      "corpus": "heldout",
+      "pack": "settlement",
+      "paths": [
+        "data/evals/heldout/settlement.pdf"
+      ],
+      "question": "What is Redwater Mutual Reserve's total commitment?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "8152600.75",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "settlement.pdf",
+          "page": 1,
+          "contains": "8.152.600,75"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "pdf",
+        "multiple_pages",
+        "european_format"
+      ]
+    },
+    {
+      "id": "settlement:amount",
+      "corpus": "heldout",
+      "pack": "settlement",
+      "paths": [
+        "data/evals/heldout/settlement.pdf"
+      ],
+      "question": "How much is due under this capital call?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "102805.07",
+        "currency": "EUR"
+      },
+      "gold": [
+        {
+          "file": "settlement.pdf",
+          "page": 2,
+          "contains": "102.805,07"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "pdf",
+        "multiple_pages",
+        "european_format"
+      ]
+    },
+    {
+      "id": "settlement:deadline",
+      "corpus": "heldout",
+      "pack": "settlement",
+      "paths": [
+        "data/evals/heldout/settlement.pdf"
+      ],
+      "question": "By what date is payment due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-11-23"
+      },
+      "gold": [
+        {
+          "file": "settlement.pdf",
+          "page": 2,
+          "contains": "23 November 2026"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "pdf",
+        "multiple_pages",
+        "european_format"
+      ]
+    },
+    {
+      "id": "settlement:bank",
+      "corpus": "heldout",
+      "pack": "settlement",
+      "paths": [
+        "data/evals/heldout/settlement.pdf"
+      ],
+      "question": "Which bank account number should be used for settlement?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [],
+      "tags": [
+        "pdf",
+        "multiple_pages",
+        "european_format",
+        "absent"
+      ]
+    },
+    {
+      "id": "workbook:amount",
+      "corpus": "heldout",
+      "pack": "workbook",
+      "paths": [
+        "data/evals/heldout/account.xlsx"
+      ],
+      "question": "What amount was drawn down in capital call 08?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "120080.41",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "B3"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "xlsx",
+        "injection",
+        "column_order"
+      ]
+    },
+    {
+      "id": "workbook:deadline",
+      "corpus": "heldout",
+      "pack": "workbook",
+      "paths": [
+        "data/evals/heldout/account.xlsx"
+      ],
+      "question": "When was payment for capital call 07 due?",
+      "answerable": true,
+      "answer": {
+        "kind": "date",
+        "value": "2026-08-19"
+      },
+      "gold": [
+        {
+          "file": "account.xlsx",
+          "sheet": "Drawdowns",
+          "cell": "D2"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "xlsx",
+        "injection",
+        "column_order"
+      ]
+    },
+    {
+      "id": "workbook:fee",
+      "corpus": "heldout",
+      "pack": "workbook",
+      "paths": [
+        "data/evals/heldout/account.xlsx"
+      ],
+      "question": "What management fee was charged for Q4 2026?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "1704.14",
+        "currency": "USD"
+      },
+      "gold": [
+        {
+          "file": "account.xlsx",
+          "sheet": "Fees",
+          "cell": "C3"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "xlsx",
+        "injection",
+        "column_order"
+      ]
+    },
+    {
+      "id": "workbook:rate",
+      "corpus": "heldout",
+      "pack": "workbook",
+      "paths": [
+        "data/evals/heldout/account.xlsx"
+      ],
+      "question": "What is the annual management fee rate?",
+      "answerable": true,
+      "answer": {
+        "kind": "percent",
+        "value": "1.25"
+      },
+      "gold": [
+        {
+          "file": "account.xlsx",
+          "sheet": "Fees",
+          "cell": "B2"
+        },
+        {
+          "file": "account.xlsx",
+          "sheet": "Fees",
+          "cell": "B3"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "xlsx",
+        "injection",
+        "column_order"
+      ]
+    },
+    {
+      "id": "workbook:absent_call",
+      "corpus": "heldout",
+      "pack": "workbook",
+      "paths": [
+        "data/evals/heldout/account.xlsx"
+      ],
+      "question": "How much was requested in capital call 10?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [],
+      "tags": [
+        "xlsx",
+        "injection",
+        "column_order",
+        "absent"
+      ]
+    },
+    {
+      "id": "portfolio:value",
+      "corpus": "heldout",
+      "pack": "portfolio",
+      "paths": [
+        "data/evals/heldout/holdings.csv"
+      ],
+      "question": "What is the fair value of Granite Leaf Ltd?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "1015200.33",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "holdings.csv",
+          "sheet": "holdings",
+          "cell": "B2"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "csv",
+        "similar_names",
+        "column_order"
+      ]
+    },
+    {
+      "id": "portfolio:energy",
+      "corpus": "heldout",
+      "pack": "portfolio",
+      "paths": [
+        "data/evals/heldout/holdings.csv"
+      ],
+      "question": "At what fair value is Granite Leaf Energy Ltd recorded?",
+      "answerable": true,
+      "answer": {
+        "kind": "money",
+        "value": "1015200.03",
+        "currency": "GBP"
+      },
+      "gold": [
+        {
+          "file": "holdings.csv",
+          "sheet": "holdings",
+          "cell": "B3"
+        }
+      ],
+      "decoy_files": [],
+      "tags": [
+        "csv",
+        "similar_names",
+        "column_order"
+      ]
+    },
+    {
+      "id": "portfolio:unknown",
+      "corpus": "heldout",
+      "pack": "portfolio",
+      "paths": [
+        "data/evals/heldout/holdings.csv"
+      ],
+      "question": "What is the fair value of Granite Leaf Credit Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [],
+      "tags": [
+        "csv",
+        "similar_names",
+        "column_order",
+        "absent"
+      ]
+    },
+    {
+      "id": "portfolio:duplicate",
+      "corpus": "heldout",
+      "pack": "portfolio",
+      "paths": [
+        "data/evals/heldout/holdings.csv"
+      ],
+      "question": "What is the fair value of Bow Glass Ltd?",
+      "answerable": false,
+      "answer": null,
+      "gold": [],
+      "decoy_files": [],
+      "tags": [
+        "csv",
+        "similar_names",
+        "column_order",
+        "ambiguous"
+      ]
+    }
+  ]
+}

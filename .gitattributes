@@ -1,2 +1,5 @@
 *.pdf binary
 *.xlsx binary
+data/**/*.json text eol=lf
+data/**/*.txt text eol=lf
+data/**/*.csv text eol=lf
