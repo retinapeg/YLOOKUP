@@ -6,10 +6,14 @@ files in seven packs. The 69 original questions remain a separate development
 set. These small, related examples measure software behaviour only.
 
 The SHA-256 of the exact bytes of `manifest.json` is
-`5172bb8cf7e6b506b03513bbd04edc3189c07ef55cf2aebeb79bab99573cd80c`.
+`a7e5111c77a0de4fe2222d9fd9be62e8085c46ece964ae377f0c27ffb8668673`.
 Its `sha256` map pins each source. The author verified page text, workbook and
 CSV cells, typed dates and decimal values directly against the source files.
 The absent and conflicting cases were adjudicated by hand.
+
+Before scoring, the repository safety check identified a missing demo warning
+in `mail.txt`. The required disclaimer was added and the hashes were refreshed.
+The questions, labels and remaining source files were unchanged.
 
 | Pack | Answerable | Abstain | Main challenge |
 | --- | ---: | ---: | --- |
