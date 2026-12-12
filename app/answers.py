@@ -130,6 +130,13 @@ def _subject(q: str) -> _Question | None:
         return None
     if re.search(r"\b(?:fair value|market value)\b", q):
         company = re.search(r"\b(?:of|for) (?:the holding in )?(.+)$", q)
+        if company is None:
+            # Inverted questions put the holding between the measure and
+            # the reporting verb. Keep the whole entity for the row match.
+            company = re.fullmatch(
+                r"at (?:what|which) (?:fair|market) value (?:is|was) (.+?) "
+                r"(?:recorded|reported|carried|shown|listed)", q,
+            )
         return _Question("fair_value", entity=company[1]) if company else None
 
     entity = _named_investor(q)

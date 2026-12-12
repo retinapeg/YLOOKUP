@@ -155,3 +155,18 @@ def test_due_suffix_is_a_predicate_while_the_call_and_party_still_have_to_match(
     _refuses(_ask("When is payment for capital call 07 due?"))
     _refuses(_ask("When is payment for South Trust on capital call 08 due?"))
     _refuses(_ask("When is payment for capital call 08 for South Trust due?"))
+
+
+@pytest.mark.parametrize("question", [
+    "At what fair value was Raven Hill plc reported?",
+    "At which market value is Raven Hill plc carried?",
+    "At what fair value is Raven Hill plc listed?",
+])
+def test_inverted_fair_value_question_requires_a_whole_named_holding(question):
+    inputs = "Company,Sector,Fair value (GBP)\nRaven Hill plc,Housing,720.25\nRaven plc,Services,11.50"
+    result = _ask(question, inputs, "schedule.csv")
+    assert result.value == Decimal("720.25")
+    assert result.currency == "GBP" and result.citation.cell == "C2"
+    _refuses(_ask(question.replace("Hill plc", "Hill"), inputs, "schedule.csv"))
+    _refuses(_ask(question.replace("Hill plc", "Bank"), inputs, "schedule.csv"))
+    _refuses(_ask(question[:-1] + " in 1997?", inputs, "schedule.csv"))
