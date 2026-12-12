@@ -1171,8 +1171,22 @@ def _review_status(
 
 
 def _display_source_name(raw_source: Any) -> str:
-    session_name = st.session_state.get("source_display_name")
-    return str(session_name) if session_name else Path(str(raw_source)).name
+    return Path(str(raw_source or st.session_state.get("source_display_name") or "Source")).name
+
+
+def _evidence_download(item: Any) -> tuple[str, bytes] | None:
+    """Resolve the cited source by role and digest, including identical basenames."""
+    secondary = item.field in {"document_id", "payment_amount"}
+    origin = st.session_state.get("supporting" if secondary else "notice_source")
+    data = st.session_state.get("supporting_bytes" if secondary else "source_bytes")
+    if origin is None or not data:
+        return None
+    evidence = getattr(item, "provenance", None)
+    if (getattr(evidence, "source", origin.source) != origin.source
+            or (getattr(evidence, "document_id", None) or origin.document_id) != origin.document_id
+            or hashlib.sha256(data).hexdigest() != origin.document_id):
+        return None
+    return origin.source, data
 
 
 def _table_frame(
@@ -1550,12 +1564,11 @@ def _render_exception_detail(
     st.markdown("##### Evidence")
     st.markdown(f'<div class="evidence">{_escape(evidence)}</div>', unsafe_allow_html=True)
     st.text(
-        f"Exact locator · {_display_source_name(getattr(provenance, 'source', 'source'))} · "
+        f"Exact locator · {_display_source_name(getattr(provenance, 'source', None))} · "
         f"{_source_location(provenance)}"
     )
-    source_bytes = st.session_state.get("source_bytes")
-    source_name = st.session_state.get("source_download_name")
-    if source_bytes and source_name:
+    if snapshot := _evidence_download(item):
+        source_name, source_bytes = snapshot
         st.download_button(
             "Download exact source document",
             data=source_bytes,
@@ -1739,7 +1752,7 @@ def _render_audit_log(
                 "Package digest": digest,
                 "Register locator": data.get("register_location") or "—",
                 "Evidence chunk": data.get("chunk_id") or "—",
-                "Notice SHA-256": data.get("source_sha256") or "—",
+                "Source SHA-256": data.get("source_sha256") or "—",
                 "Register SHA-256": data.get("register_sha256") or "—",
                 "Evidence SHA-256": data.get("evidence_sha256") or "—",
             }

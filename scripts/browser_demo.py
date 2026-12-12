@@ -213,7 +213,8 @@ def exercise(page, url: str, output: Path) -> None:
     choose("Supporting check (optional)", "Compare a payment receipt")
     expect(inputs).to_have_count(3)
     expect(button("Extract & reconcile")).to_be_disabled()
-    inputs.nth(2).set_input_files(cases / "notices/cc-027_payment_receipt_shortfall_receipt.txt")
+    receipt = cases / "notices/cc-027_payment_receipt_shortfall_receipt.txt"
+    inputs.nth(2).set_input_files(receipt)
     button("Extract & reconcile").click()
     expect(page.get_by_text("Receipt shortfall of GBP 20", exact=False).first).to_be_visible()
     tab("Exception Queue (1)")
@@ -221,7 +222,12 @@ def exercise(page, url: str, output: Path) -> None:
     expect(page.locator(".comparison-grid")).to_contain_text("GBP −20")
     viewport(1440, 1210)
     page.locator(".case-strip").scroll_into_view_if_needed()
+    expect(page.get_by_text(f"Exact locator · {receipt.name} · TXT page 1", exact=True)).to_be_visible()
     capture("receipt")
+    with page.expect_download() as download:
+        page.get_by_text("Download exact source document", exact=True).click()
+    assert download.value.suggested_filename == receipt.name
+    assert download.value.path().read_bytes() == receipt.read_bytes()
     tab("Fund Record")
     expect(page.get_by_text("Download supporting file", exact=True)).to_be_visible()
     button("Load Clean Match").click()

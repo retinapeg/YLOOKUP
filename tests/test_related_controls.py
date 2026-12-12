@@ -119,6 +119,11 @@ def test_attachment_is_scoped_to_the_reviewed_package_and_cannot_trigger_models(
     assert saved.source_sha256 == state.supporting.document_id != state.notice_source.document_id
     assert saved.register_location.endswith("LP Register!I30")
     assert saved.chunk_id == item.provenance.chunk_id
+    assert ui._display_source_name(item.provenance.source) == RECEIPT.name
+    assert ui._evidence_download(item) == (RECEIPT.name, RECEIPT.read_bytes())
+    assert ui._evidence_download(state.report.results[0]) == (PRIMARY.name, PRIMARY.read_bytes())
+    state.supporting_bytes = state.source_bytes
+    assert ui._evidence_download(item) is None
     run(RECEIPT.read_bytes().replace(b"624,980.00", b"625,000.00"))
     assert state.document_id != original and not state.report.exceptions
     assert not store.list_events(document_id=state.document_id)
